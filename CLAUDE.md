@@ -20,8 +20,10 @@ The game's ROMs, disk image and code are copyrighted. This repo is public.
   `make packages`.
 - Never `git add -A` / `git add .`: the working folder holds builds with game
   code and test output. Add files by name and read `git status` first.
-- Commit as `thefixinhixon <132857351+thefixinhixon@users.noreply.github.com>`
-  (set in the repo's git config). Never commit a personal email.
+- Commit as `derfsss <45050602+derfsss@users.noreply.github.com>` (set in the
+  repo's git config). This checkout's work goes to the private fork
+  `derfsss/UltraCombo`; commits already in `thefixinhixon/UltraCombo` keep
+  their author. Never commit a personal email.
 - Name the products UltraCombo and UltraCombo 2. Use "Killer Instinct" only to
   say what they play, never as a product's name. It is a trademark.
 
