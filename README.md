@@ -275,3 +275,10 @@ The AmigaOS 4 archive also contains:
   scripts and patch are in `tools/amigaos4/native-gcc/`.
 - clib4.library: BSD 3-Clause, with parts under other licences; see
   https://github.com/AmigaLabs/clib4
+
+## Gifts
+
+The AmigaOS 4 port of UltraCombo is free. If you would like to send a gift,
+please use [paypal.me/derfsss](https://paypal.me/derfsss).
+
+Thank you.
