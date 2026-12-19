@@ -5,7 +5,7 @@ LDLIBS  += $(shell pkg-config --libs sdl2) -lm -ldl
 
 SRC = src/main.c src/cpu.c src/disasm.c src/mem.c src/ide.c src/dcs.c src/adsp.c src/adsprec.c src/rec.c \
       src/frontend.c src/config.c src/osd.c src/png.c src/state.c src/video.c src/shaders.c src/icon.c src/adjust.c src/recomp.c src/rec_build.c src/training.c src/net.c src/netplay.c \
-      src/game.c src/game_ki1.c src/game_ki2.c src/picker.c src/controller_labels.c src/launch.c
+      src/game.c src/game_ki1.c src/game_ki2.c src/picker.c src/controller_labels.c src/launch.c src/amiga_os4.c
 OBJ = $(SRC:src/%.c=build/%.o) build/rec_headers.o build/libchdr.o build/version.o
 
 # The program's version: the tag being released on GitHub Actions, else
@@ -45,6 +45,8 @@ build/%.o: src/%.c src/*.h | build
 
 build/version.c: FORCE | build
 	@echo 'const char uc_version[] = "$(UC_VERSION)";' > $@.tmp
+	@printf '#ifdef __amigaos4__\nconst char __attribute__((used)) uc_amiga_ver[] = "$$VER: UltraCombo %s (%s)";\n#endif\n' \
+	    '$(UC_VERSION)' "$$(date +%d.%m.%Y)" >> $@.tmp
 	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 
 build/version.o: build/version.c

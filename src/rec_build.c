@@ -144,8 +144,16 @@ bool rec_build_load_file(const char *path, char *err, size_t errlen)
 
 static bool file_exists(const char *path)
 {
+#ifdef __amigaos4__
+    // Looking on a volume or assign that isn't there (SDK:) would put up
+    // "Please insert volume"; SetProcWindow(-1) turns DOS requesters off
+    APTR old = IDOS->SetProcWindow((APTR)-1);
+#endif
     FILE *f = fopen(path, "rb");
     if (f) fclose(f);
+#ifdef __amigaos4__
+    IDOS->SetProcWindow(old);
+#endif
     return f != NULL;
 }
 
@@ -268,27 +276,53 @@ static bool run_all(cmd_t *cmds, int n, int parallel, const char *log, void (*ti
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
     SetErrorMode(error_mode);
 #elif defined(__amigaos4__)
-    // One at a time (AmigaOS uses one core), through the shell, with the big
-    // stack gcc needs; output goes to the log.
+    // One at a time (AmigaOS uses one core), each through a shell started
+    // with System() as dos.doc describes: its own handle per stream (they
+    // must never share one), the big stack gcc needs, no DOS requesters
+    // (problems go to the log), a low priority, and the program's folder as current
+    // directory, so "PROGDIR:x" is passed as plain "x" (in the compiler,
+    // PROGDIR: would be the compiler's own folder). The compiler itself gets
+    // its full path: gcc finds its own files from it, and from a relative
+    // one asks for volumes "gcc:" and "lib:".
     (void)parallel;
-    BPTR out = IDOS->Open(log, MODE_READWRITE);
+    char home[1024] = "";
+    IDOS->NameFromLock(IDOS->GetProgramDir(), home, sizeof home);
+    BPTR out = IDOS->Open(log, MODE_READWRITE), err = IDOS->Open(log, MODE_READWRITE);
     if (out) IDOS->ChangeFilePosition(out, 0, OFFSET_END);
-    BPTR in = IDOS->Open("NIL:", MODE_OLDFILE);
+    if (err) IDOS->ChangeFilePosition(err, 0, OFFSET_END);
+    if (!out || !err) fprintf(stderr, "rec: can't open %s (DOS error %ld)\n", log, (long)IDOS->IoErr());
     for (; next < n && ok; next++) {
         char line[8192]; size_t len = 0;
         for (char **a = cmds[next].argv; *a; a++) {
-            int w = snprintf(line + len, sizeof line - len, "\"%s\" ", *a);
+            char full[2048];
+            const char *arg = *a;
+            if (!strncmp(arg, "PROGDIR:", 8)) {
+                if (a == cmds[next].argv && *home) {
+                    snprintf(full, sizeof full, "%s", home);
+                    IDOS->AddPart(full, arg + 8, sizeof full);
+                    arg = full;
+                } else arg += 8;
+            }
+            int w = snprintf(line + len, sizeof line - len, "\"%s\" ", arg);
             if (w < 0 || (size_t)w >= sizeof line - len) { ok = false; break; }   // too long: fail, don't truncate
             len += (size_t)w;
         }
         if (!ok) break;
-        int32 rc = IDOS->SystemTags(line, SYS_Input, in, SYS_Output, out, SYS_Error, out,
-                                    NP_StackSize, 4 * 1024 * 1024, TAG_DONE);
+        BPTR dir = IDOS->DupLock(IDOS->GetProgramDir());
+        int32 rc = IDOS->SystemTags(line, SYS_Input, ZERO, SYS_Output, out, SYS_Error, err,
+                                    SYS_CurrentDir, dir, SYS_StackSize, 4 * 1024 * 1024,
+                                    SYS_WindowPtr, (APTR)-1,
+                                    SYS_Priority, -5,   // below normal programs, so the system stays responsive
+                                    TAG_DONE);
+        if (rc == -1) {     // the shell didn't start, so the lock is still ours
+            fprintf(stderr, "rec: can't run %s (DOS error %ld)\n", cmds[next].argv[0], (long)IDOS->IoErr());
+            IDOS->UnLock(dir);
+        }
         if (rc != 0) ok = false;
         done++;
         if (tick) tick(done, n);
     }
-    if (in) IDOS->Close(in);
+    if (err) IDOS->Close(err);
     if (out) IDOS->Close(out);
 #else
     pid_t running[MAX_JOBS];
@@ -409,7 +443,7 @@ static bool build_with(const char *cc, bool zig, const char *src, const char *mo
     char obj[2200], file[2200];
     for (int i = 0; i < ALL_SOURCES; i++) {
         cmd_t *c = &jobs[n++];
-        c->argc = 0;
+        *c = (cmd_t){ .argc = 0 };           // all of it: overflow must start false too
         cmd_add(c, cc);
         if (zig) cmd_add(c, "cc");
 #ifdef _WIN32
@@ -441,7 +475,7 @@ static bool build_with(const char *cc, bool zig, const char *src, const char *mo
     snprintf(rt_obj, sizeof rt_obj, "%s.o", rt);
     if (!write_file(rt, amiga_rt_c)) return false;
     cmd_t *rc = &jobs[n++];
-    rc->argc = 0;
+    *rc = (cmd_t){ .argc = 0 };
     const char *rt_args[] = { cc, "-nostdinc", "-O1", "-ffreestanding", "-fno-builtin", "-fno-tree-loop-distribute-patterns",
                               "-w", "-c", rt, "-o", rt_obj };
     for (size_t k = 0; k < sizeof rt_args / sizeof rt_args[0]; k++) cmd_add(rc, rt_args[k]);
@@ -641,8 +675,10 @@ static bool compile_and_load(const char *src, const char *module, const char *lo
     char bundled[2048];
     snprintf(bundled, sizeof bundled, "%stools/gcc/bin/gcc", base_dir());
     const char *amiga_cc[] = { bundled, "SDK:gcc/bin/gcc" };
+    bool amiga_found = false;
     for (size_t i = 0; i < sizeof amiga_cc / sizeof amiga_cc[0] && (!only || !strcmp(only, "cc")); i++) {
         if (!file_exists(amiga_cc[i])) continue;
+        amiga_found = true;
         if (progress_cb) progress_cb("Compiling the game code (this takes a while)", 0.35);
         if (build_with(amiga_cc[i], false, src, module, log) && rec_build_load_file(module, err, sizeof err)) {
             snprintf(msg, msglen, "translated code built with %s", i ? "the SDK's gcc" : "the bundled gcc");
@@ -668,7 +704,14 @@ static bool compile_and_load(const char *src, const char *module, const char *lo
         snprintf(msg, msglen, "translated code built with TinyCC (slower; see README)");
         return true;
     }
+#ifdef __amigaos4__
+    // TinyCC isn't ported: say what is wrong with gcc instead
+    snprintf(msg, msglen, amiga_found
+             ? "gcc could not build the game code (see build.log in the cache folder); running on the interpreter"
+             : "gcc not found (no tools/gcc beside the program, and no SDK: assign); running on the interpreter");
+#else
     snprintf(msg, msglen, "no compiler worked (%s); running on the interpreter", err);
+#endif
     return false;
 }
 

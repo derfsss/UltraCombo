@@ -121,14 +121,9 @@ const char *base_dir(void)
 {
     static char *dir;
 #ifdef __amigaos4__
-    // SDL gives "PROGDIR:", which means another folder in the compilers the
-    // program starts: use the folder's real name
-    static char name[1024];
-    if (!dir && IDOS->NameFromLock(IDOS->GetProgramDir(), name, sizeof name - 1)) {
-        size_t len = strlen(name);
-        if (len && name[len - 1] != ':' && name[len - 1] != '/') strcat(name, "/");
-        dir = name;
-    }
+    // The program's own folder. Compilers it starts get it as their current
+    // directory, and paths under it are passed to them relative (rec_build.c)
+    if (!dir) dir = "PROGDIR:";
 #endif
     if (!dir) dir = SDL_GetBasePath();
     if (!dir) dir = SDL_strdup("./");
