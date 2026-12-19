@@ -22,3 +22,9 @@ ki1.ini
 *.log
 /cache/
 /saves/
+
+# Internal notes for Claude: kept locally, not published
+CLAUDE.md
+CLAUDE.local.md
+AGENTS.md
+/.claude/
