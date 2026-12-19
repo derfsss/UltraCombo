@@ -337,8 +337,15 @@ static void welcome_draw(const game_t *const *games, const char *folder, const c
         path_lines(64, y + 22, alt, 0x80c0ff);
     }
     if (*status) centred(WH - 96, status, status_rgb, 2);
+#ifdef __amigaos4__
+    // one more line for the port's own page: everything moves up to fit
+    centred(WH - 70, "O  open the folder     Enter  check again     Esc  quit", 0x909090, 2);
+    centred(WH - 48, "File names: README.md, or github.com/thefixinhixon/UltraCombo", 0x606060, 2);
+    centred(WH - 26, "AmigaOS 4 port: github.com/derfsss/UltraCombo", 0x606060, 2);
+#else
     centred(WH - 60, "O  open the folder     Enter  check again     Esc  quit", 0x909090, 2);
     centred(WH - 34, "File names: README.md, or github.com/thefixinhixon/UltraCombo", 0x606060, 2);
+#endif
 }
 
 // Make the folder (dir has no trailing slash) and show it in the file manager.

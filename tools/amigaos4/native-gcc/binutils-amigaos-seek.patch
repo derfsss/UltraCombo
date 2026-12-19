@@ -1,0 +1,33 @@
+diff --git a/bfd/bfdio.c b/bfd/bfdio.c
+index e9fa5bb0..4c77a074 100644
+--- a/bfd/bfdio.c
++++ b/bfd/bfdio.c
+@@ -60,6 +60,28 @@ _bfd_real_ftell (FILE *file)
+ int
+ _bfd_real_fseek (FILE *file, file_ptr offset, int whence)
+ {
++#ifdef __amigaos4__
++  /* AmigaOS file systems refuse a seek past the end of a file, and BFD
++     writes sections before the headers in front of them: fill the gap
++     with zeros instead.  */
++  if (whence == SEEK_SET || whence == SEEK_CUR)
++    {
++      long target = whence == SEEK_SET ? (long) offset : ftell (file) + (long) offset;
++      if (target >= 0 && fseek (file, 0, SEEK_END) == 0)
++	{
++	  static const char zeros[4096];
++	  long end = ftell (file);
++	  while (end >= 0 && end < target)
++	    {
++	      size_t n = target - end < (long) sizeof zeros ? (size_t) (target - end) : sizeof zeros;
++	      if (fwrite (zeros, 1, n, file) != n)
++		break;
++	      end += n;
++	    }
++	  return fseek (file, target, SEEK_SET);
++	}
++    }
++#endif
+ #if defined (HAVE_FSEEKO64)
+   return fseeko64 (file, offset, whence);
+ #elif defined (HAVE_FSEEKO)

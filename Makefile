@@ -46,7 +46,7 @@ build/%.o: src/%.c src/*.h | build
 build/version.c: FORCE | build
 	@echo 'const char uc_version[] = "$(UC_VERSION)";' > $@.tmp
 	@printf '#ifdef __amigaos4__\nconst char __attribute__((used)) uc_amiga_ver[] = "$$VER: UltraCombo %s (%s)";\n#endif\n' \
-	    '$(UC_VERSION)' "$$(date +%d.%m.%Y)" >> $@.tmp
+	    '$(firstword $(subst -, ,$(UC_VERSION)))' "$$(date +%d.%m.%Y)" >> $@.tmp
 	@cmp -s $@.tmp $@ && rm $@.tmp || mv $@.tmp $@
 
 build/version.o: build/version.c
@@ -123,7 +123,8 @@ build-win/ki2.ico: $(ICON_TOOL)
 build-win/ki2-res.o: src/ki2.rc build-win/ki2.ico build/version.c
 	x86_64-w64-mingw32-windres -I build-win -DUC_VERSION_STR='\"$(UC_VERSION)\"' -DUC_VERSION_RC=$(UC_VER_RC) -o $@ src/ki2.rc
 	mkdir -p dist/windows/run
-	cp $(WIN_SDL)/bin/SDL2.dll README.md dist/windows/
+	cp $(WIN_SDL)/bin/SDL2.dll dist/windows/
+	cp README-PC.md dist/windows/README.md
 	rm -rf dist/windows/shaders && cp -r shaders dist/windows/
 	cp $(WIN_SDL)/../README-SDL.txt dist/windows/SDL2-README.txt
 
@@ -173,8 +174,42 @@ package-windows: dist/windows/UltraCombo.exe
 
 packages: package-appimage package-windows
 
+# AmigaOS 4, cross-compiled with the AmigaOS 4 SDK's ppc-amigaos-gcc and clib4,
+# against the SDK's SDL2 and Mesa (OpenGL 2.1). No game code inside: the
+# program builds it at first launch with the native gcc in tools/gcc (README.md).
+OS4_CC     ?= ppc-amigaos-gcc
+OS4_STRIP  ?= ppc-amigaos-strip
+OS4_LOCAL  ?= /opt/ppc-amigaos/ppc-amigaos/SDK/local
+OS4_CFLAGS  = -mcrt=clib4 -athread=native -O2 -Wall -Wno-unused-parameter \
+              -I$(OS4_LOCAL)/clib4/include/SDL2 -I$(OS4_LOCAL)/common/include/mesa
+OS4_LIBS    = -mcrt=clib4 -athread=native -L$(OS4_LOCAL)/clib4/lib -lSDL2 -lm -lpthread -lauto
+OS4_OBJ     = $(SRC:src/%.c=build-os4/%.o) build-os4/rec_headers.o build-os4/rec_none.o build-os4/libchdr.o build-os4/version.o
+
+amigaos4: dist/amigaos4/UltraCombo-bin
+
+dist/amigaos4/UltraCombo-bin: $(OS4_OBJ)
+	mkdir -p dist/amigaos4
+	$(OS4_CC) -o build-os4/UltraCombo-bin.debug $^ $(OS4_LIBS)
+	$(OS4_STRIP) -o $@ build-os4/UltraCombo-bin.debug
+
+build-os4/%.o: src/%.c src/*.h
+	@mkdir -p $(dir $@)
+	$(OS4_CC) $(OS4_CFLAGS) -c -o $@ $<
+
+build-os4/libchdr.o: src/third_party/libchdr_all.c
+	@mkdir -p $(dir $@)
+	$(OS4_CC) $(OS4_CFLAGS) -w $(CHDR_INC) -c -o $@ $<
+
+build-os4/version.o: build/version.c
+	@mkdir -p $(dir $@)
+	$(OS4_CC) $(OS4_CFLAGS) -c -o $@ $<
+
+build-os4/rec_headers.o: build/rec_headers.c
+	@mkdir -p $(dir $@)
+	$(OS4_CC) $(OS4_CFLAGS) -c -o $@ $<
+
 clean:
-	rm -rf build build-win build-lnx dist ultracombo ultracombo-dist
+	rm -rf build build-win build-lnx build-os4 dist ultracombo ultracombo-dist
 
 # GPL-licensed libretro shaders (xBRZ, crt-guest, crt-royale, ...) for local
 # use: fetched from github.com/libretro/glsl-shaders into deps/.
@@ -200,4 +235,4 @@ shaders-lola:
 	cd $(LOLA_REPO) && (git checkout -q $(LOLA_COMMIT) || (git fetch -q origin && git checkout -q $(LOLA_COMMIT)))
 	python3 tools/lola_retro.py $(LOLA_REPO) shaders/lola-retro
 
-.PHONY: all clean recomp windows shaders-extra shaders-lola package-linux package-appimage package-windows packages
+.PHONY: all clean recomp windows amigaos4 shaders-extra shaders-lola package-linux package-appimage package-windows packages
