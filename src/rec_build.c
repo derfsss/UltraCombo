@@ -387,8 +387,8 @@ static bool find_program(const char *name, char *out, size_t n)
     for (char *dir = buf; dir && *dir;) {
         char *e = strchr(dir, sep);
         if (e) *e = 0;
-        snprintf(out, n, "%s/%s" EXE_EXT, dir, name);
-        if (file_exists(out)) return true;
+        // a path that doesn't fit can't be the right one
+        if (snprintf(out, n, "%s/%s" EXE_EXT, dir, name) < (int)n && file_exists(out)) return true;
         dir = e ? e + 1 : NULL;
     }
     return false;
@@ -440,7 +440,7 @@ static bool build_with(const char *cc, bool zig, const char *src, const char *mo
 {
     cmd_t jobs[80];
     int n = 0;
-    char obj[2200], file[2200];
+    char file[2200], obj[2200 + 2];      // obj: file plus ".o"
     for (int i = 0; i < ALL_SOURCES; i++) {
         cmd_t *c = &jobs[n++];
         *c = (cmd_t){ .argc = 0 };           // all of it: overflow must start false too
@@ -593,7 +593,7 @@ static bool load_with_tcc(const char *src, char *err, size_t errlen)
 #endif
     for (int i = 0; i < ALL_SOURCES; i++) {
         source_name(file, sizeof file, src, i);
-        if (t.add_file(s, file) < 0) { snprintf(err, errlen, "TinyCC could not compile %s", file); return false; }
+        if (t.add_file(s, file) < 0) { snprintf(err, errlen, "TinyCC could not compile %.400s", file); return false; }
         if (progress_cb) progress_cb("Compiling the game code (TinyCC)", 0.35 + 0.55 * (i + 1) / ALL_SOURCES);
     }
     if (t.relocate(s) < 0) { snprintf(err, errlen, "TinyCC could not link the game code"); return false; }
@@ -607,7 +607,7 @@ static bool load_with_tcc(const char *src, char *err, size_t errlen)
 static int count_sources(const char *src)
 {
     int n = 0;
-    char file[2200];
+    char file[2320];            // src is at most 2299 chars
     for (;;) {
         snprintf(file, sizeof file, "%s/rec_%03d.c", src, n);
         if (!file_exists(file)) return n;
@@ -750,7 +750,7 @@ bool rec_build(rec_progress_fn progress, char *msg, size_t msglen)
     // 2. translate it
     if (progress) progress("Translating the game's code", 0.3);
     recomp_info_t info;
-    char abi[2300], gen[2300], core[2300];
+    char abi[2320], gen[2320], core[2320];     // src is at most 2299 chars
     snprintf(abi, sizeof abi, "%s/rec_abi.h", src);
     snprintf(gen, sizeof gen, "%s/rec_gen.h", src);
     snprintf(core, sizeof core, "%s/adsp_core.h", src);

@@ -294,7 +294,7 @@ static void check_files(const char *rom_path, const char *sound_dir)
         fclose(f);
         uint32_t c = crc32_of(buf, got);
         if (got != sizeof buf || c != game.sound_crc[i]) {
-            snprintf(line, sizeof line, "  %s (CRC32 %08x)\n", path, c);
+            snprintf(line, sizeof line, "  %.560s (CRC32 %08x)\n", path, c);   // fits line[]
             strncat(msg, line, sizeof msg - strlen(msg) - 1);
         }
     }
@@ -908,8 +908,8 @@ int main(int argc, char **argv)
             uint32_t a = dis_addr + 4 * i, op;
             uint8_t *p = mem_ptr(a & 0x1fffffffu);
             if (getenv("KI2_DIS_RAM")) { static bool loaded; if (!loaded) { loaded = true;
-                FILE *f = fopen("ram0.bin", "rb"); if (f) { fread(ram0, 1, RAM0_SIZE, f); fclose(f); }
-                f = fopen("ram2.bin", "rb"); if (f) { fread(ram2, 1, RAM2_SIZE, f); fclose(f); } } }
+                FILE *f = fopen("ram0.bin", "rb"); if (f) { if (fread(ram0, 1, RAM0_SIZE, f) != RAM0_SIZE) fprintf(stderr, "ram0.bin is short\n"); fclose(f); }
+                f = fopen("ram2.bin", "rb"); if (f) { if (fread(ram2, 1, RAM2_SIZE, f) != RAM2_SIZE) fprintf(stderr, "ram2.bin is short\n"); fclose(f); } } }
             if (!p) break;
             memcpy(&op, p, 4);
             op = LE32(op);

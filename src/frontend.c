@@ -742,7 +742,7 @@ static int shader_index(void)
     if (!*cfg.shader) return cfg.filter;
     for (int i = 0; i < nshaders; i++) {
         char p[256];
-        snprintf(p, sizeof p, "shaders/%s", shader_names[i]);
+        snprintf(p, sizeof p, "shaders/%.191s", shader_names[i]);   // names are at most 191 chars
         if (!strcmp(p, cfg.shader)) return NFILTERS + i;
     }
     return NFILTERS + nshaders;          // set in ki2.ini to something outside shaders/
@@ -856,7 +856,7 @@ static void draw_menu(uint32_t *out)
         snprintf(b[G_WINDOW], 72, "Window size\t< %dx%d >", ww, wh);
         snprintf(b[G_SCALE], 72, "Scaling\t< %s >", scale_names[cfg.scale_mode]);
         shader_label(shader_index(), lbl, sizeof lbl);
-        snprintf(b[G_SHADER], 72, "Shader\t< %s >", lbl);
+        snprintf(b[G_SHADER], 72, "Shader\t< %.60s >", lbl);         // fits the 72-char line
         snprintf(b[G_PARAMS], 72, shader_param_count() ? "Shader parameters...\t%d" : "Shader parameters\t(none)", shader_param_count());
         snprintf(b[G_PACING], 72, "Frame pacing\t< %s%s >", pacing_names[cfg.pacing],
                  cfg.pacing == PACING_AUDIO ? "" : vsync_broken ? ": not working" :
@@ -1243,7 +1243,7 @@ static void menu_change(int dir)
         case N_ADDRESS: case N_PORT:
             if (dir) return;
             editing = menu_sel;
-            if (menu_sel == N_ADDRESS) snprintf(edit_buf, sizeof edit_buf, "%s", cfg.net_address);
+            if (menu_sel == N_ADDRESS) snprintf(edit_buf, sizeof edit_buf, "%.*s", (int)sizeof edit_buf - 1, cfg.net_address);
             else snprintf(edit_buf, sizeof edit_buf, "%d", cfg.net_port);
             SDL_StartTextInput();
             return;
@@ -1295,8 +1295,11 @@ static void edit_key(SDL_Scancode sc, const char *text)
 {
     if (text) {
         for (const char *c = text; *c; c++)
-            if (strlen(edit_buf) < 60 && (SDL_isalnum((unsigned char)*c) || strchr(".:-_", *c)))
-                strncat(edit_buf, c, 1);
+            if (strlen(edit_buf) < 60 && (SDL_isalnum((unsigned char)*c) || strchr(".:-_", *c))) {
+                size_t len = strlen(edit_buf);
+                edit_buf[len] = *c;
+                edit_buf[len + 1] = 0;
+            }
         return;
     }
     size_t n = strlen(edit_buf);
@@ -1610,7 +1613,7 @@ static int test_shaders(void)
     int n = shader_list(dir, names, 512), ok = 0;
     for (int i = 0; i < n; i++) {
         char path[2400], err[1024];
-        snprintf(path, sizeof path, "%s/%s", dir, names[i]);
+        snprintf(path, sizeof path, "%s/%.191s", dir, names[i]);
         uint64_t t0 = SDL_GetPerformanceCounter();
         bool good = video_set_shader(path, err, sizeof err);
         if (good) for (int k = 0; k < 3; k++) { to_rgb(px); osd_clear(ov); video_present(px, ov, cfg.filter, cfg.scale_mode); }

@@ -29,7 +29,10 @@
 #pragma GCC diagnostic ignored "-Wsign-compare"
 #pragma GCC diagnostic ignored "-Wunused-function"
 #endif
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-but-set-variable"   // third-party code, kept as it comes
 #include "third_party/stb_image.h"
+#pragma GCC diagnostic pop
 #ifdef __GNUC__
 #pragma GCC diagnostic pop
 #endif
@@ -498,7 +501,7 @@ bool shader_load(const char *path, char *err, size_t errlen)
         ps->wrap = wrap_mode(w ? w->val : NULL);
         ps->frame_mod = (int)get_float(0, "frame_count_mod%d", i);
         const kv_t *al = get("alias%d", i);
-        if (al) snprintf(ps->alias, sizeof ps->alias, "%s", al->val);
+        if (al) snprintf(ps->alias, sizeof ps->alias, "%.63s", al->val);
         const kv_t *st = get("scale_type%d", i), *sx = get("scale_type_x%d", i), *sy = get("scale_type_y%d", i);
         ps->has_scale = st || sx || sy;
         ps->scale_type[0] = scale_type(sx ? sx->val : st ? st->val : "source");
@@ -711,7 +714,7 @@ static void walk(const char *root, const char *rel, char names[][192], int *n, i
     struct dirent *de;
     while ((de = readdir(d))) {
         const char *name = de->d_name;
-        char full[2300];
+        char full[2560];            // path (up to 2299) / a 255-char name
         snprintf(full, sizeof full, "%s/%s", path, name);
         struct stat st;
         bool is_dir = stat(full, &st) == 0 && S_ISDIR(st.st_mode);
@@ -721,7 +724,7 @@ static void walk(const char *root, const char *rel, char names[][192], int *n, i
         snprintf(sub, sizeof sub, "%s%s%s", rel, *rel ? "/" : "", name);
         size_t l = strlen(name);
         if (is_dir) walk(root, sub, names, n, max, depth + 1);
-        else if (l > 6 && !strcmp(name + l - 6, ".glslp") && *n < max) snprintf(names[(*n)++], 192, "%s", sub);
+        else if (l > 6 && !strcmp(name + l - 6, ".glslp") && *n < max) snprintf(names[(*n)++], 192, "%.191s", sub);
 #ifdef _WIN32
     } while (FindNextFileA(h, &fd));
     FindClose(h);

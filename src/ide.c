@@ -174,7 +174,8 @@ size_t ide_state(uint8_t *buf, bool load)
         d.img = NULL; d.size = size;
     } else if (buf) {
         memcpy(buf, &d, sizeof d);
-        memset(buf + offsetof(__typeof__(d), img), 0, sizeof d.img);    // keep states pointer-free
+        const size_t img_size = sizeof d.img;                           // the pointer itself
+        memset(buf + offsetof(__typeof__(d), img), 0, img_size);        // keep states pointer-free
     }
     return sizeof d;
 }

@@ -12,7 +12,9 @@
 #include <string.h>
 
 #define PAGE 4096
-#define NPAGES (RAM_PAGES + IDE_TRACK_PAGES)
+// as int: page numbers are compared with int indexes
+#define NPAGES ((int)(RAM_PAGES + IDE_TRACK_PAGES))
+#define RAM_PG ((int)RAM_PAGES)
 #define FILE_MAGIC "KI2STATE"
 #define FILE_VERSION 2      // 2: drive timing in the disk and board state
 // Bumped when the emulation's timing changes without changing the state's
@@ -27,11 +29,11 @@ static size_t core_len;
 
 static uint8_t *page_ptr(int g)
 {
-    return g < RAM_PAGES ? ram + (size_t)g * PAGE : ide_tracked() + (size_t)(g - RAM_PAGES) * PAGE;
+    return g < RAM_PG ? ram + (size_t)g * PAGE : ide_tracked() + (size_t)(g - RAM_PG) * PAGE;
 }
 static uint8_t *dirty_flag(int g)
 {
-    return g < RAM_PAGES ? &ram_dirty[g] : &ide_dirty[g - RAM_PAGES];
+    return g < RAM_PG ? &ram_dirty[g] : &ide_dirty[g - RAM_PG];
 }
 
 /* ---------------------------------------------------------------- */
@@ -207,7 +209,7 @@ void state_rollback(void)
         if (!*df) continue;
         *df = 0;
         memcpy(page_ptr(g), mirror + (size_t)g * PAGE, PAGE);
-        if (g >= RAM_PAGES) ide_tracked_changed();
+        if (g >= RAM_PG) ide_tracked_changed();
     }
     core_io(core, true);
 }
@@ -232,7 +234,7 @@ bool state_rewind(void)
         uint8_t *mir = mirror + (size_t)g * PAGE;
         p += unpack_xor(mir, p);                        // mirror now holds the older page
         memcpy(page_ptr((int)g), mir, PAGE);
-        if (g >= RAM_PAGES) ide_tracked_changed();
+        if (g >= RAM_PG) ide_tracked_changed();
     }
     free(e);
     for (int g = 0; g < NPAGES; g++) *dirty_flag(g) = 0;

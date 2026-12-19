@@ -124,14 +124,14 @@ static bool is_irq_poll_loop(uint32_t pc, uint32_t op)
         code_words(w, p, 5);
         int rt = (op >> 16) & 31;
         match = w[1] == 0 &&
-                (w[2] >> 26) == 0x0c && ((w[2] >> 21) & 31) == rt && ((w[2] >> 16) & 31) == rt &&
+                (w[2] >> 26) == 0x0c && ((w[2] >> 21) & 31) == (uint32_t)rt && ((w[2] >> 16) & 31) == (uint32_t)rt &&
                 (w[2] & 0xffff) && !(w[2] & 0x80ff) &&                       // IP2..IP6 only
                 ((w[3] >> 26) == 0x04 || (w[3] >> 26) == 0x05) &&
-                ((w[3] >> 21) & 31) == rt && ((w[3] >> 16) & 31) == 0 &&
+                ((w[3] >> 21) & 31) == (uint32_t)rt && ((w[3] >> 16) & 31) == 0 &&
                 (int16_t)w[3] == -4;
         if (match && w[4] != 0) {
             int ry = (w[4] >> 16) & 31;
-            if ((w[4] >> 26) == 0x09 && ((w[4] >> 21) & 31) == ry && ry != rt && ry != 0) {
+            if ((w[4] >> 26) == 0x09 && ((w[4] >> 21) & 31) == (uint32_t)ry && ry != rt && ry != 0) {
                 l.cnt_reg = (int8_t)ry;
                 l.cnt_imm = (int16_t)w[4];
             } else match = false;
@@ -444,7 +444,7 @@ static void tlb_write(int idx)
     tlbc_flush();
     tlb_entry_t *e = &cpu.tlb[idx % 48];
     e->mask = cpu.cp0[CP0_PAGEMASK];
-    e->hi = cpu.cp0[CP0_ENTRYHI] & ~(e->mask | 0x1fffull) | (cpu.cp0[CP0_ENTRYHI] & 0xff);
+    e->hi = (cpu.cp0[CP0_ENTRYHI] & ~(e->mask | 0x1fffull)) | (cpu.cp0[CP0_ENTRYHI] & 0xff);
     e->lo0 = cpu.cp0[CP0_ENTRYLO0];
     e->lo1 = cpu.cp0[CP0_ENTRYLO1];
 }
@@ -735,11 +735,13 @@ static void exec_special(uint32_t op)
         break;
     case 0x20: { int32_t r;                                                    // ADD
         if (__builtin_add_overflow((int32_t)rs, (int32_t)rt, &r)) cpu_exception(EXC_OV, 0, false);
-        else WR(RD, SX32(r)); break; }
+        else WR(RD, SX32(r));
+        break; }
     case 0x21: WR(RD, SX32((uint32_t)rs + (uint32_t)rt)); break;               // ADDU
     case 0x22: { int32_t r;                                                    // SUB
         if (__builtin_sub_overflow((int32_t)rs, (int32_t)rt, &r)) cpu_exception(EXC_OV, 0, false);
-        else WR(RD, SX32(r)); break; }
+        else WR(RD, SX32(r));
+        break; }
     case 0x23: WR(RD, SX32((uint32_t)rs - (uint32_t)rt)); break;               // SUBU
     case 0x24: WR(RD, rs & rt); break;
     case 0x25: WR(RD, rs | rt); break;
@@ -749,11 +751,13 @@ static void exec_special(uint32_t op)
     case 0x2b: WR(RD, rs < rt); break;
     case 0x2c: { int64_t r;                                                    // DADD
         if (__builtin_add_overflow((int64_t)rs, (int64_t)rt, &r)) cpu_exception(EXC_OV, 0, false);
-        else WR(RD, r); break; }
+        else WR(RD, r);
+        break; }
     case 0x2d: WR(RD, rs + rt); break;
     case 0x2e: { int64_t r;                                                    // DSUB
         if (__builtin_sub_overflow((int64_t)rs, (int64_t)rt, &r)) cpu_exception(EXC_OV, 0, false);
-        else WR(RD, r); break; }
+        else WR(RD, r);
+        break; }
     case 0x2f: WR(RD, rs - rt); break;
     case 0x30: trap_if((int64_t)rs >= (int64_t)rt); break;
     case 0x31: trap_if(rs >= rt); break;
@@ -808,7 +812,8 @@ static void exec(uint32_t op)
     case 0x07: branch((int64_t)R(RS) > 0, op); break;
     case 0x08: { int32_t r;                                                    // ADDI
         if (__builtin_add_overflow((int32_t)R(RS), (int32_t)IMM, &r)) cpu_exception(EXC_OV, 0, false);
-        else WR(RT, SX32(r)); break; }
+        else WR(RT, SX32(r));
+        break; }
     case 0x09: WR(RT, SX32((uint32_t)R(RS) + (uint32_t)IMM)); break;
     case 0x0a: WR(RT, (int64_t)R(RS) < IMM); break;
     case 0x0b: WR(RT, R(RS) < (uint64_t)IMM); break;
@@ -827,7 +832,8 @@ static void exec(uint32_t op)
     case 0x17: branch_likely((int64_t)R(RS) > 0, op); break;
     case 0x18: { int64_t r;                                                    // DADDI
         if (__builtin_add_overflow((int64_t)R(RS), IMM, &r)) cpu_exception(EXC_OV, 0, false);
-        else WR(RT, r); break; }
+        else WR(RT, r);
+        break; }
     case 0x19: WR(RT, R(RS) + IMM); break;
     case 0x1a: case 0x1b: { // LDL / LDR
         ea = (uint32_t)(R(RS) + IMM);
