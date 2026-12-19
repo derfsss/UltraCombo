@@ -27,6 +27,48 @@
 // The shell starts a program with its own stack size, often small: ask for
 // enough for the first-run build and the translated code
 static const char __attribute__((used)) amiga_stack_cookie[] = "$STACK:4194304";
+#include <proto/exec.h>
+#include <proto/icon.h>
+#include <proto/application.h>
+#include <workbench/startup.h>
+#include <ctype.h>
+
+// Started from Workbench (argc 0, argv is the startup message): the game the
+// GAME tooltype names, read from the project icon that started the program,
+// else from the program's own icon. NULL when there is none.
+static const char *wb_game(char **argv)
+{
+    static char id[16];
+    struct WBStartup *wb = (struct WBStartup *)argv;
+    if (!wb || wb->sm_NumArgs < 1) return NULL;
+    struct WBArg *arg = &wb->sm_ArgList[wb->sm_NumArgs > 1 ? 1 : 0];
+    struct Library *base = IExec->OpenLibrary("icon.library", 53);
+    struct IconIFace *ii = base ? (struct IconIFace *)IExec->GetInterface(base, "main", 1, NULL) : NULL;
+    if (ii) {
+        BPTR old = IDOS->SetCurrentDir(arg->wa_Lock);
+        struct DiskObject *dob = ii->GetDiskObject(arg->wa_Name);
+        IDOS->SetCurrentDir(old);
+        if (dob) {
+            STRPTR v = ii->FindToolType(dob->do_ToolTypes, "GAME");
+            if (v) {
+                size_t i = 0;
+                for (; v[i] && i < sizeof id - 1; i++) id[i] = tolower((unsigned char)v[i]);
+                id[i] = 0;
+            }
+            ii->FreeDiskObject(dob);
+        }
+        IExec->DropInterface((struct Interface *)ii);
+    }
+    if (base) IExec->CloseLibrary(base);
+    return id[0] ? id : NULL;
+}
+
+// The application.library interface main() opens for SDL (registered first,
+// so it is dropped after anything else that runs at exit)
+static void drop_app2(void)
+{
+    IExec->DropInterface((struct Interface *)IApplication);
+}
 #endif
 #ifdef _WIN32
 #include <direct.h>
@@ -703,6 +745,16 @@ int main(int argc, char **argv)
 {
     main_argc = argc;
     main_argv = argv;
+#ifdef __amigaos4__
+    // libauto opens application.library's interface 1 and SDL, which takes it
+    // when set (before main), passes it version 2 tags: a requester on every
+    // start. Give it interface 2; libauto still closes its own copy.
+    if (ApplicationBase) {
+        struct ApplicationIFace *app2 =
+            (struct ApplicationIFace *)IExec->GetInterface(ApplicationBase, "application", 2, NULL);
+        if (app2) { IApplication = app2; atexit(drop_app2); }
+    }
+#endif
     game_select(&game_ki1);              // until one is chosen (the program's icon is UltraCombo's)
     if (argc == 2 && !strcmp(argv[1], "--version")) { printf("%s %s\n", PRODUCT, uc_version); return 0; }
     if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) { usage(); return 0; }
@@ -724,6 +776,9 @@ int main(int argc, char **argv)
             if (argv[i][0] != '-' && !launch_path) launch_path = argv[i];
             i += option_values(argv[i], i + 1 < argc ? argv[i + 1] : NULL);
         }
+#ifdef __amigaos4__
+        if (argc == 0) want = wb_game(argv);     // from an icon: its GAME tooltype
+#endif
         if (launch_path) {                   // from a launcher: that game, from its files
             char err[4400];
             const game_t *g = launch_open(launch_path, err, sizeof err);
@@ -741,6 +796,14 @@ int main(int argc, char **argv)
         static char log[4096];
         snprintf(log, sizeof log, "%s%s.log", data_dir(), game.id);
         if (!getenv("KI2_CONSOLE")) { freopen(log, "w", stderr); setvbuf(stderr, NULL, _IONBF, 0); }
+    }
+#elif defined(__amigaos4__)
+    if (argc == 0) {   // from Workbench: the log beside the program, not in an output window
+        static char log[4096];
+        snprintf(log, sizeof log, "%s%s.log", data_dir(), game.id);
+        freopen(log, "w", stderr);
+        setvbuf(stderr, NULL, _IONBF, 0);
+        freopen("NIL:", "w", stdout);
     }
 #endif
     fprintf(stderr, "%s %s\n", PRODUCT, uc_version);
