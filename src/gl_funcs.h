@@ -24,6 +24,17 @@
 #ifndef GL_MIRRORED_REPEAT
 #define GL_MIRRORED_REPEAT 0x8370
 #endif
+#ifndef GL_UNSIGNED_INT_8_8_8_8_REV
+#define GL_UNSIGNED_INT_8_8_8_8_REV 0x8367
+#endif
+
+// Type for GL_BGRA uploads of uint32_t 0xAARRGGBB pixels: in memory those are
+// B, G, R, A only on a little-endian host
+#if SDL_BYTEORDER == SDL_BIG_ENDIAN
+#define GL_PIXEL_U32 GL_UNSIGNED_INT_8_8_8_8_REV
+#else
+#define GL_PIXEL_U32 GL_UNSIGNED_BYTE
+#endif
 
 #define GL_FUNCS(X) \
     X(void, glGenTextures, (GLsizei, GLuint *)) \

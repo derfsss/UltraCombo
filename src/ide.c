@@ -373,7 +373,11 @@ static void command(uint8_t c)
     if (d.drvhead & 0x10) { d.status = 0; return; }
     switch (c) {
     case 0xec: // IDENTIFY DEVICE
+#if HOST_BIG_ENDIAN
+        for (int i = 0; i < 256; i++) d.buf[i] = LE16(d.identify[i]);    // as the drive sends them
+#else
         memcpy(d.buf, d.identify, 512);
+#endif
         d.buf_pos = 0; d.remaining = 1; d.reading = true; d.lba = ~0u;
         d.status = ST_DRDY | ST_DSC | ST_DRQ;
         schedule_irq();
@@ -414,7 +418,7 @@ static void command(uint8_t c)
 static uint16_t data_read(void)
 {
     if (!d.reading || !(d.status & ST_DRQ)) return 0xffff;
-    uint16_t v = d.buf[d.buf_pos++];
+    uint16_t v = LE16(d.buf[d.buf_pos++]);      // the buffer holds the disk's bytes
     if (d.buf_pos >= 256) {
         d.status &= ~ST_DRQ;
         if (d.lba != ~0u) {
@@ -431,7 +435,7 @@ static uint16_t data_read(void)
 static void data_write(uint16_t v)
 {
     if (!d.writing || !(d.status & ST_DRQ)) return;
-    d.buf[d.buf_pos++] = v;
+    d.buf[d.buf_pos++] = LE16(v);
     if (d.buf_pos >= 256) {
         if (d.lba < d.total) write_sector(d.lba, d.buf);
         d.lba++;

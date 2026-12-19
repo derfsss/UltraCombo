@@ -22,6 +22,54 @@
 #else
 #include <unistd.h>
 #endif
+#ifdef __amigaos4__
+#include <proto/dos.h>
+// The shell starts a program with its own stack size, often small: ask for
+// enough for the first-run build and the translated code
+static const char __attribute__((used)) amiga_stack_cookie[] = "$STACK:4194304";
+#include <proto/exec.h>
+#include <proto/icon.h>
+#include <proto/application.h>
+#include <workbench/startup.h>
+#include <ctype.h>
+
+// Started from Workbench (argc 0, argv is the startup message): the game the
+// GAME tooltype names, read from the project icon that started the program,
+// else from the program's own icon. NULL when there is none.
+static const char *wb_game(char **argv)
+{
+    static char id[16];
+    struct WBStartup *wb = (struct WBStartup *)argv;
+    if (!wb || wb->sm_NumArgs < 1) return NULL;
+    struct WBArg *arg = &wb->sm_ArgList[wb->sm_NumArgs > 1 ? 1 : 0];
+    struct Library *base = IExec->OpenLibrary("icon.library", 53);
+    struct IconIFace *ii = base ? (struct IconIFace *)IExec->GetInterface(base, "main", 1, NULL) : NULL;
+    if (ii) {
+        BPTR old = IDOS->SetCurrentDir(arg->wa_Lock);
+        struct DiskObject *dob = ii->GetDiskObject(arg->wa_Name);
+        IDOS->SetCurrentDir(old);
+        if (dob) {
+            STRPTR v = ii->FindToolType(dob->do_ToolTypes, "GAME");
+            if (v) {
+                size_t i = 0;
+                for (; v[i] && i < sizeof id - 1; i++) id[i] = tolower((unsigned char)v[i]);
+                id[i] = 0;
+            }
+            ii->FreeDiskObject(dob);
+        }
+        IExec->DropInterface((struct Interface *)ii);
+    }
+    if (base) IExec->CloseLibrary(base);
+    return id[0] ? id : NULL;
+}
+
+// The application.library interface main() opens for SDL (registered first,
+// so it is dropped after anything else that runs at exit)
+static void drop_app2(void)
+{
+    IExec->DropInterface((struct Interface *)IApplication);
+}
+#endif
 #ifdef _WIN32
 #include <direct.h>
 #define make_dir(p) _mkdir(p)
@@ -72,6 +120,11 @@ static bool readable(const char *path)
 const char *base_dir(void)
 {
     static char *dir;
+#ifdef __amigaos4__
+    // The program's own folder. Compilers it starts get it as their current
+    // directory, and paths under it are passed to them relative (rec_build.c)
+    if (!dir) dir = "PROGDIR:";
+#endif
     if (!dir) dir = SDL_GetBasePath();
     if (!dir) dir = SDL_strdup("./");
     return dir;
@@ -338,7 +391,7 @@ void to_rgb(uint32_t *dst)
     const uint16_t *src = video_base();
     for (int y = 0; y < 240; y++)
         for (int x = 0; x < 320; x++) {
-            uint16_t p = src[y * 320 + x];
+            uint16_t p = LE16(src[y * 320 + x]);        // RAM holds the board's bytes
             uint32_t r = (p & 31), g = (p >> 5) & 31, b = (p >> 10) & 31;
             dst[y * 320 + x] = (r << 19 | (r >> 2) << 16) | (g << 11 | (g >> 2) << 8) | (b << 3 | b >> 2);
         }
@@ -652,6 +705,8 @@ void machine_restart_to_picker(void)
     static char exe[4096];
     GetModuleFileNameA(NULL, exe, sizeof exe);
     _execv(exe, (const char *const *)args);
+#elif defined(__amigaos4__)
+    (void)args;                             // no exec(): the player starts it again
 #else
     static char exe[4096];                  // the real path, so the process keeps its name
     ssize_t len = readlink("/proc/self/exe", exe, sizeof exe - 1);
@@ -685,6 +740,16 @@ int main(int argc, char **argv)
 {
     main_argc = argc;
     main_argv = argv;
+#ifdef __amigaos4__
+    // libauto opens application.library's interface 1 and SDL, which takes it
+    // when set (before main), passes it version 2 tags: a requester on every
+    // start. Give it interface 2; libauto still closes its own copy.
+    if (ApplicationBase) {
+        struct ApplicationIFace *app2 =
+            (struct ApplicationIFace *)IExec->GetInterface(ApplicationBase, "application", 2, NULL);
+        if (app2) { IApplication = app2; atexit(drop_app2); }
+    }
+#endif
     game_select(&game_ki1);              // until one is chosen (the program's icon is UltraCombo's)
     if (argc == 2 && !strcmp(argv[1], "--version")) { printf("%s %s\n", PRODUCT, uc_version); return 0; }
     if (argc == 2 && (!strcmp(argv[1], "--help") || !strcmp(argv[1], "-h"))) { usage(); return 0; }
@@ -706,6 +771,9 @@ int main(int argc, char **argv)
             if (argv[i][0] != '-' && !launch_path) launch_path = argv[i];
             i += option_values(argv[i], i + 1 < argc ? argv[i + 1] : NULL);
         }
+#ifdef __amigaos4__
+        if (argc == 0) want = wb_game(argv);     // from an icon: its GAME tooltype
+#endif
         if (launch_path) {                   // from a launcher: that game, from its files
             char err[4400];
             const game_t *g = launch_open(launch_path, err, sizeof err);
@@ -723,6 +791,14 @@ int main(int argc, char **argv)
         static char log[4096];
         snprintf(log, sizeof log, "%s%s.log", data_dir(), game.id);
         if (!getenv("KI2_CONSOLE")) { freopen(log, "w", stderr); setvbuf(stderr, NULL, _IONBF, 0); }
+    }
+#elif defined(__amigaos4__)
+    if (argc == 0) {   // from Workbench: the log beside the program, not in an output window
+        static char log[4096];
+        snprintf(log, sizeof log, "%s%s.log", data_dir(), game.id);
+        freopen(log, "w", stderr);
+        setvbuf(stderr, NULL, _IONBF, 0);
+        freopen("NIL:", "w", stdout);
     }
 #endif
     fprintf(stderr, "%s %s\n", PRODUCT, uc_version);
@@ -836,6 +912,7 @@ int main(int argc, char **argv)
                 f = fopen("ram2.bin", "rb"); if (f) { fread(ram2, 1, RAM2_SIZE, f); fclose(f); } } }
             if (!p) break;
             memcpy(&op, p, 4);
+            op = LE32(op);
             char buf[96];
             printf("%08x: %08x  %s\n", a, op, cpu_disasm(a, op, buf));
         }
@@ -969,7 +1046,10 @@ int main(int argc, char **argv)
             }
             if (wav) {
                 int16_t buf[4096]; int n;
-                while ((n = sound_fetch(buf, 4096)) > 0) { fwrite(buf, 2, (size_t)n, wav); wav_samples += (uint32_t)n; }
+                while ((n = sound_fetch(buf, 4096)) > 0) {
+                    for (int i = 0; i < n; i++) buf[i] = (int16_t)LE16((uint16_t)buf[i]);   // WAV is little-endian
+                    fwrite(buf, 2, (size_t)n, wav); wav_samples += (uint32_t)n;
+                }
             }
             if (shot_every && f % shot_every == 0) {
                 char name[64];
@@ -990,12 +1070,12 @@ int main(int argc, char **argv)
             uint32_t rate = (uint32_t)sound_rate(), bytes = wav_samples * 2;
             uint8_t h[44] = "RIFF____WAVEfmt ";
             uint32_t v;
-            v = 36 + bytes; memcpy(h + 4, &v, 4);
-            v = 16; memcpy(h + 16, &v, 4);
-            uint16_t w = 1; memcpy(h + 20, &w, 2); memcpy(h + 22, &w, 2);
-            memcpy(h + 24, &rate, 4); v = rate * 2; memcpy(h + 28, &v, 4);
-            w = 2; memcpy(h + 32, &w, 2); w = 16; memcpy(h + 34, &w, 2);
-            memcpy(h + 36, "data", 4); memcpy(h + 40, &bytes, 4);
+            v = LE32(36 + bytes); memcpy(h + 4, &v, 4);
+            v = LE32(16); memcpy(h + 16, &v, 4);
+            uint16_t w = LE16(1); memcpy(h + 20, &w, 2); memcpy(h + 22, &w, 2);
+            v = LE32(rate); memcpy(h + 24, &v, 4); v = LE32(rate * 2); memcpy(h + 28, &v, 4);
+            w = LE16(2); memcpy(h + 32, &w, 2); w = LE16(16); memcpy(h + 34, &w, 2);
+            memcpy(h + 36, "data", 4); v = LE32(bytes); memcpy(h + 40, &v, 4);
             fseek(wav, 0, SEEK_SET); fwrite(h, 1, 44, wav); fclose(wav);
             fprintf(stderr, "wrote %u samples at %u Hz\n", wav_samples, rate);
         }

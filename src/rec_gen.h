@@ -68,6 +68,16 @@ static void rec_mul64(uint64_t a, uint64_t b, uint64_t *hi, uint64_t *lo)
 #define REC_STORE(T, p, v) memcpy((p), &(v), sizeof(T))
 #endif
 
+#if HOST_BIG_ENDIAN
+// RAM holds the machine's little-endian bytes (rec_abi.h); with gcc these are
+// single byte-reversed loads and stores (lwbrx, stwbrx), as cheap as plain ones
+#define REC_LE(T, v) ((T)(sizeof(T) == 1 ? (v) : sizeof(T) == 2 ? LE16(v) : sizeof(T) == 4 ? LE32(v) : LE64(v)))
+#undef REC_LOAD
+#undef REC_STORE
+#define REC_LOAD(T, v, p) (__builtin_memcpy(&(v), (p), sizeof(T)), (v) = REC_LE(T, v))
+#define REC_STORE(T, p, v) do { T rec_le_ = REC_LE(T, v); __builtin_memcpy((p), &rec_le_, sizeof(T)); } while (0)
+#endif
+
 #define R cpu.r
 #define SX32(x) ((uint64_t)(int64_t)(int32_t)(x))
 #define EXIT(t) do { cpu.pc = (t); cpu.npc = (t) + 4; return; } while (0)
@@ -101,7 +111,17 @@ static inline void rec_divu(uint64_t rs, uint64_t rt)
     if (b == 0) { cpu.lo = SX32(0xffffffffu); cpu.hi = SX32(a); }
     else { cpu.lo = SX32(a / b); cpu.hi = SX32(a % b); }
 }
-#if defined(__TINYC__)
+#if !defined(__TINYC__) && !defined(__SIZEOF_INT128__)
+static void rec_mul64(uint64_t a, uint64_t b, uint64_t *hi, uint64_t *lo)
+{
+    uint64_t al = (uint32_t)a, ah = a >> 32, bl = (uint32_t)b, bh = b >> 32;
+    uint64_t ll = al * bl, lh = al * bh, hl = ah * bl, hh = ah * bh;
+    uint64_t mid = (ll >> 32) + (uint32_t)lh + (uint32_t)hl;
+    *lo = (mid << 32) | (uint32_t)ll;
+    *hi = hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
+}
+#endif
+#if defined(__TINYC__) || !defined(__SIZEOF_INT128__)
 static inline void rec_dmultu(uint64_t rs, uint64_t rt) { REC_LOCALS rec_mul64(rs, rt, &cpu.hi, &cpu.lo); }
 static inline void rec_dmult(uint64_t rs, uint64_t rt)
 {

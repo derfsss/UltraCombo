@@ -3,6 +3,7 @@
 #include "adjust.h"
 #include "game.h"
 #include "ide.h"
+#include "rec_abi.h"    // LE32
 #include <stdint.h>
 #include <string.h>
 
@@ -20,8 +21,9 @@ static uint32_t ki2_checksum(const uint8_t *p, int n)
 
 #define HEADER_SUM 0x1f8
 
-static uint32_t get32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return v; }
-static void put32(uint8_t *p, uint32_t v) { memcpy(p, &v, 4); ide_dirty[(p - ide_tracked()) >> 12] = 1; }
+// the disk holds the board's little-endian words
+static uint32_t get32(const uint8_t *p) { uint32_t v; memcpy(&v, p, 4); return LE32(v); }
+static void put32(uint8_t *p, uint32_t v) { v = LE32(v); memcpy(p, &v, 4); ide_dirty[(p - ide_tracked()) >> 12] = 1; }
 
 static bool block_valid(const uint8_t *d)
 {

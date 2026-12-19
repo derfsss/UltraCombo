@@ -1,0 +1,3 @@
+adtools 4551c9fb986f05decb37312641c96a9f0d240f4b clib4 fixes for gcc15 (#61)
+gcc fa035859803fbb6c31ccc4819c01fc3c743cc0d6  (HEAD -> 15)
+binutils ad1a5ec32f028d23ef338fc1fb577635aca9a82b Changes for compiling for AmigaOS 4 using clib4

@@ -21,7 +21,14 @@
 #else
 #include <dlfcn.h>
 #include <fcntl.h>
+#ifndef __amigaos4__
 #include <spawn.h>
+#else
+#include <proto/dos.h>
+#include <proto/exec.h>
+#include <proto/elf.h>
+#include <dos/dostags.h>
+#endif
 #include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -43,10 +50,48 @@ static void *module_handle;         // kept loaded for the rest of the run
 /* Shared libraries                                                 */
 /* ---------------------------------------------------------------- */
 
+// AmigaOS 4 has no dlopen without elf.library's shared objects, which most
+// systems don't have yet. There a module is a small ELF executable whose entry
+// point is rec_module_init (build_with links it so), loaded with LoadSeg.
+// GSLI_Native gives the seglist's first segment, not the entry, so the entry
+// is found from the file's header: which section holds it, and where LoadSeg
+// put that section.
+#ifdef __amigaos4__
+static uint32_t amiga_entry, amiga_shnum;   // of the module last opened
+
+static void *amiga_entry_addr(BPTR seg)
+{
+    Elf32_Handle eh = NULL;
+    void *found = NULL;
+    IDOS->GetSegListInfoTags(seg, GSLI_ElfHandle, &eh, TAG_DONE);
+    struct Library *base = IExec->OpenLibrary("elf.library", 52);
+    struct ElfIFace *ie = base ? (struct ElfIFace *)IExec->GetInterface(base, "main", 1, NULL) : NULL;
+    for (uint32_t i = 1; ie && eh && i < amiga_shnum && !found; i++) {
+        Elf32_Shdr *h = ie->GetSectionHeaderTags(eh, GST_SectionIndex, i, TAG_DONE);
+        if (!h || !(h->sh_flags & 4) || amiga_entry < h->sh_addr ||   // 4: SHF_EXECINSTR
+            amiga_entry - h->sh_addr >= h->sh_size) continue;
+        uint8_t *at = ie->GetSectionTags(eh, GST_SectionIndex, i, TAG_DONE);
+        if (at) found = at + (amiga_entry - h->sh_addr);
+    }
+    if (ie) IExec->DropInterface((struct Interface *)ie);
+    if (base) IExec->CloseLibrary(base);
+    return found;
+}
+#endif
+
 static void *lib_open(const char *path)
 {
 #ifdef _WIN32
     return (void *)LoadLibraryA(path);
+#elif defined(__amigaos4__)
+    uint8_t hdr[52];                    // the ELF header, big-endian on PPC
+    FILE *f = fopen(path, "rb");
+    size_t n = f ? fread(hdr, 1, sizeof hdr, f) : 0;
+    if (f) fclose(f);
+    if (n != sizeof hdr || memcmp(hdr, "\177ELF", 4)) return NULL;
+    amiga_entry = (uint32_t)hdr[24] << 24 | hdr[25] << 16 | hdr[26] << 8 | hdr[27];
+    amiga_shnum = (uint32_t)hdr[48] << 8 | hdr[49];
+    return (void *)(uintptr_t)IDOS->LoadSeg(path);
 #else
     return dlopen(path, RTLD_NOW | RTLD_LOCAL);
 #endif
@@ -56,6 +101,9 @@ static void *lib_sym(void *lib, const char *name)
 {
 #ifdef _WIN32
     return (void *)GetProcAddress((HMODULE)lib, name);
+#elif defined(__amigaos4__)
+    if (strcmp(name, REC_MODULE_INIT)) return NULL;   // the only symbol a module has to give
+    return amiga_entry_addr((BPTR)(uintptr_t)lib);
 #else
     return dlsym(lib, name);
 #endif
@@ -66,6 +114,10 @@ static const char *lib_error(void)
 #ifdef _WIN32
     static char buf[64];
     snprintf(buf, sizeof buf, "Windows error %lu", (unsigned long)GetLastError());
+    return buf;
+#elif defined(__amigaos4__)
+    static char buf[96];
+    IDOS->Fault(IDOS->IoErr(), "LoadSeg", buf, sizeof buf);
     return buf;
 #else
     const char *e = dlerror();
@@ -92,8 +144,16 @@ bool rec_build_load_file(const char *path, char *err, size_t errlen)
 
 static bool file_exists(const char *path)
 {
+#ifdef __amigaos4__
+    // Looking on a volume or assign that isn't there (SDK:) would put up
+    // "Please insert volume"; SetProcWindow(-1) turns DOS requesters off
+    APTR old = IDOS->SetProcWindow((APTR)-1);
+#endif
     FILE *f = fopen(path, "rb");
     if (f) fclose(f);
+#ifdef __amigaos4__
+    IDOS->SetProcWindow(old);
+#endif
     return f != NULL;
 }
 
@@ -215,6 +275,55 @@ static bool run_all(cmd_t *cmds, int n, int parallel, const char *log, void (*ti
     for (int i = 0; i < nrun; i++) { WaitForSingleObject(running[i], INFINITE); CloseHandle(running[i]); }
     if (out != INVALID_HANDLE_VALUE) CloseHandle(out);
     SetErrorMode(error_mode);
+#elif defined(__amigaos4__)
+    // One at a time (AmigaOS uses one core), each through a shell started
+    // with System() as dos.doc describes: its own handle per stream (they
+    // must never share one), the big stack gcc needs, no DOS requesters
+    // (problems go to the log), a low priority, and the program's folder as current
+    // directory, so "PROGDIR:x" is passed as plain "x" (in the compiler,
+    // PROGDIR: would be the compiler's own folder). The compiler itself gets
+    // its full path: gcc finds its own files from it, and from a relative
+    // one asks for volumes "gcc:" and "lib:".
+    (void)parallel;
+    char home[1024] = "";
+    IDOS->NameFromLock(IDOS->GetProgramDir(), home, sizeof home);
+    BPTR out = IDOS->Open(log, MODE_READWRITE), err = IDOS->Open(log, MODE_READWRITE);
+    if (out) IDOS->ChangeFilePosition(out, 0, OFFSET_END);
+    if (err) IDOS->ChangeFilePosition(err, 0, OFFSET_END);
+    if (!out || !err) fprintf(stderr, "rec: can't open %s (DOS error %ld)\n", log, (long)IDOS->IoErr());
+    for (; next < n && ok; next++) {
+        char line[8192]; size_t len = 0;
+        for (char **a = cmds[next].argv; *a; a++) {
+            char full[2048];
+            const char *arg = *a;
+            if (!strncmp(arg, "PROGDIR:", 8)) {
+                if (a == cmds[next].argv && *home) {
+                    snprintf(full, sizeof full, "%s", home);
+                    IDOS->AddPart(full, arg + 8, sizeof full);
+                    arg = full;
+                } else arg += 8;
+            }
+            int w = snprintf(line + len, sizeof line - len, "\"%s\" ", arg);
+            if (w < 0 || (size_t)w >= sizeof line - len) { ok = false; break; }   // too long: fail, don't truncate
+            len += (size_t)w;
+        }
+        if (!ok) break;
+        BPTR dir = IDOS->DupLock(IDOS->GetProgramDir());
+        int32 rc = IDOS->SystemTags(line, SYS_Input, ZERO, SYS_Output, out, SYS_Error, err,
+                                    SYS_CurrentDir, dir, SYS_StackSize, 4 * 1024 * 1024,
+                                    SYS_WindowPtr, (APTR)-1,
+                                    SYS_Priority, -5,   // below normal programs, so the system stays responsive
+                                    TAG_DONE);
+        if (rc == -1) {     // the shell didn't start, so the lock is still ours
+            fprintf(stderr, "rec: can't run %s (DOS error %ld)\n", cmds[next].argv[0], (long)IDOS->IoErr());
+            IDOS->UnLock(dir);
+        }
+        if (rc != 0) ok = false;
+        done++;
+        if (tick) tick(done, n);
+    }
+    if (err) IDOS->Close(err);
+    if (out) IDOS->Close(out);
 #else
     pid_t running[MAX_JOBS];
     int nrun = 0;
@@ -311,6 +420,21 @@ static void source_name(char *out, size_t n, const char *src, int i)
     else snprintf(out, n, "%s/rec_dsp_%d.c", src, i - nsources - 2);
 }
 
+#ifdef __amigaos4__
+#define AMIGA_GCC_VERSION "15.3.0"   // of the gcc bundled in tools/gcc
+
+static const char amiga_rt_c[] =
+    "typedef __SIZE_TYPE__ size_t;\n"
+    "void *memcpy(void *d, const void *s, size_t n)\n"
+    "{ unsigned char *a = d; const unsigned char *b = s; while (n--) *a++ = *b++; return d; }\n"
+    "void *memmove(void *d, const void *s, size_t n)\n"
+    "{ unsigned char *a = d; const unsigned char *b = s;\n"
+    "  if (a < b) while (n--) *a++ = *b++; else while (n--) a[n] = b[n]; return d; }\n"
+    "void *memset(void *d, int c, size_t n) { unsigned char *a = d; while (n--) *a++ = (unsigned char)c; return d; }\n"
+    "int memcmp(const void *x, const void *y, size_t n)\n"
+    "{ const unsigned char *a = x, *b = y; for (; n--; a++, b++) if (*a != *b) return *a - *b; return 0; }\n";
+#endif
+
 // zig = true: "zig cc" (bundled), else a gcc/clang driver.
 static bool build_with(const char *cc, bool zig, const char *src, const char *module, const char *log)
 {
@@ -319,11 +443,13 @@ static bool build_with(const char *cc, bool zig, const char *src, const char *mo
     char obj[2200], file[2200];
     for (int i = 0; i < ALL_SOURCES; i++) {
         cmd_t *c = &jobs[n++];
-        c->argc = 0;
+        *c = (cmd_t){ .argc = 0 };           // all of it: overflow must start false too
         cmd_add(c, cc);
         if (zig) cmd_add(c, "cc");
 #ifdef _WIN32
         if (zig) { cmd_add(c, "-target"); cmd_add(c, "x86_64-windows-gnu"); }
+#elif defined(__amigaos4__)
+        cmd_add(c, "-nostdinc");                 // its default folders are on volumes a player may not have
 #else
         cmd_add(c, "-fPIC");
 #endif
@@ -341,6 +467,19 @@ static bool build_with(const char *cc, bool zig, const char *src, const char *mo
         snprintf(obj, sizeof obj, "%s.o", file);
         cmd_add(c, obj);
     }
+#ifdef __amigaos4__
+    // the C library functions gcc may call from the module, compiled so that
+    // it can't turn their loops back into calls to themselves
+    char rt[2200], rt_obj[2300];
+    snprintf(rt, sizeof rt, "%s/rec_rt.c", src);
+    snprintf(rt_obj, sizeof rt_obj, "%s.o", rt);
+    if (!write_file(rt, amiga_rt_c)) return false;
+    cmd_t *rc = &jobs[n++];
+    *rc = (cmd_t){ .argc = 0 };
+    const char *rt_args[] = { cc, "-nostdinc", "-O1", "-ffreestanding", "-fno-builtin", "-fno-tree-loop-distribute-patterns",
+                              "-w", "-c", rt, "-o", rt_obj };
+    for (size_t k = 0; k < sizeof rt_args / sizeof rt_args[0]; k++) cmd_add(rc, rt_args[k]);
+#endif
     compile_from = 0.35; compile_to = 0.9;
     bool ok = run_all(jobs, n, cpu_count(), log, compile_tick);
     for (int i = 0; i < n; i++) cmd_free(&jobs[i]);
@@ -352,9 +491,15 @@ static bool build_with(const char *cc, bool zig, const char *src, const char *mo
 #ifdef _WIN32
     if (zig) { cmd_add(&link, "-target"); cmd_add(&link, "x86_64-windows-gnu"); }
 #endif
+#ifdef __amigaos4__
+    cmd_add(&link, "-nostartfiles");             // an executable whose entry point is the module's
+    cmd_add(&link, "-nostdlib");
+    cmd_add(&link, "-Wl,-e," REC_MODULE_INIT);
+#else
     cmd_add(&link, "-shared");
 #ifndef _WIN32
     cmd_add(&link, "-nostdlib");                 // the module needs nothing from the C library
+#endif
 #endif
     cmd_add(&link, "-o");
     cmd_add(&link, module);
@@ -363,6 +508,17 @@ static bool build_with(const char *cc, bool zig, const char *src, const char *mo
         snprintf(obj, sizeof obj, "%s.o", file);
         cmd_add(&link, obj);
     }
+#ifdef __amigaos4__
+    cmd_add(&link, rt_obj);
+    // libgcc: 64-bit division and shifts on a 32-bit CPU. ld gets the driver's
+    // Unix-style search paths and can't open them, so a compiler that carries
+    // its own (the bundled one) is given the file by name
+    char libgcc[2200];
+    size_t cl = strlen(cc);
+    if (cl > 7 && !strcmp(cc + cl - 7, "bin/gcc"))
+        snprintf(libgcc, sizeof libgcc, "%.*slib/gcc/ppc-amigaos/" AMIGA_GCC_VERSION "/libgcc.a", (int)(cl - 7), cc);
+    cmd_add(&link, cl > 7 && file_exists(libgcc) ? libgcc : "-lgcc");
+#endif
     if (progress_cb) progress_cb("Linking", 0.92);
     ok = run_all(&link, 1, 1, log, NULL);
     cmd_free(&link);
@@ -514,6 +670,22 @@ static bool compile_and_load(const char *src, const char *module, const char *lo
             return true;
         }
     }
+#ifdef __amigaos4__
+    // AmigaOS: the native gcc shipped in tools/gcc, else an installed SDK's
+    char bundled[2048];
+    snprintf(bundled, sizeof bundled, "%stools/gcc/bin/gcc", base_dir());
+    const char *amiga_cc[] = { bundled, "SDK:gcc/bin/gcc" };
+    bool amiga_found = false;
+    for (size_t i = 0; i < sizeof amiga_cc / sizeof amiga_cc[0] && (!only || !strcmp(only, "cc")); i++) {
+        if (!file_exists(amiga_cc[i])) continue;
+        amiga_found = true;
+        if (progress_cb) progress_cb("Compiling the game code (this takes a while)", 0.35);
+        if (build_with(amiga_cc[i], false, src, module, log) && rec_build_load_file(module, err, sizeof err)) {
+            snprintf(msg, msglen, "translated code built with %s", i ? "the SDK's gcc" : "the bundled gcc");
+            return true;
+        }
+    }
+#endif
     // 2. a C compiler already on the system
     const char *names[] = { "cc", "gcc", "clang" };
     for (size_t i = 0; i < sizeof names / sizeof names[0] && (!only || !strcmp(only, "cc")); i++) {
@@ -532,7 +704,14 @@ static bool compile_and_load(const char *src, const char *module, const char *lo
         snprintf(msg, msglen, "translated code built with TinyCC (slower; see README)");
         return true;
     }
+#ifdef __amigaos4__
+    // TinyCC isn't ported: say what is wrong with gcc instead
+    snprintf(msg, msglen, amiga_found
+             ? "gcc could not build the game code (see build.log in the cache folder); running on the interpreter"
+             : "gcc not found (no tools/gcc beside the program, and no SDK: assign); running on the interpreter");
+#else
     snprintf(msg, msglen, "no compiler worked (%s); running on the interpreter", err);
+#endif
     return false;
 }
 

@@ -60,6 +60,13 @@ typedef struct { uint32_t pc; int8_t cnt_reg; int16_t cnt_imm; uint8_t len; bool
 static poll_loop_t idle_loop;   // loop that set cpu_idle
 static uint64_t cp0_read(int reg);
 
+// n instruction words from RAM, as numbers
+static void code_words(uint32_t *w, const uint8_t *p, int n)
+{
+    memcpy(w, p, 4 * (size_t)n);
+    for (int i = 0; i < n; i++) w[i] = LE32(w[i]);
+}
+
 static poll_loop_t poll_yes[16];
 static uint32_t poll_no[64];
 static int poll_nyes, poll_nno;     // cleared at reset: decisions depend on RAM contents
@@ -69,7 +76,7 @@ static int poll_nyes, poll_nno;     // cleared at reset: decisions depend on RAM
 static bool disk_wait_idle(const poll_loop_t *l)
 {
     uint32_t w[3];
-    memcpy(w, mem_ptr(l->pc & 0x1fffffffu) + 12, sizeof w);   // andi, beq, addi: checked when found
+    code_words(w, mem_ptr(l->pc & 0x1fffffffu) + 12, 3);      // andi, beq, addi: checked when found
     uint32_t bits = (uint32_t)cp0_read(CP0_CAUSE) & (w[0] & 0xffff);
     if ((w[1] >> 26) == 0x04 ? bits != 0 : bits == 0) return false;     // leaves the loop this time
     int32_t left = (int32_t)cpu.r[l->cnt_reg];
@@ -81,7 +88,7 @@ static bool match_disk_wait(uint32_t pc, poll_loop_t *l)
     uint8_t *p = mem_ptr((pc - 4) & 0x1fffffffu);
     if (!p || (pc & 0xe0000000u) != 0x80000000u) return false;
     uint32_t w[6];
-    memcpy(w, p, sizeof w);             // w[1] is the mfc0
+    code_words(w, p, 6);                // w[1] is the mfc0
     uint32_t rx = (w[1] >> 16) & 31, rc = (w[2] >> 21) & 31;
     bool ok = (w[0] >> 26) == 0x23 && ((w[0] >> 16) & 31) == 0 &&                     // lw zero,X(rB)
               (w[2] >> 26) == 0x04 && ((w[2] >> 16) & 31) == 0 && (int16_t)w[2] > 0 &&   // beq rC,zero,fwd
@@ -114,7 +121,7 @@ static bool is_irq_poll_loop(uint32_t pc, uint32_t op)
     uint8_t *p = mem_ptr(pc & 0x1fffffffu);
     if (p && (pc & 0xe0000000u) == 0x80000000u) {
         uint32_t w[5];
-        memcpy(w, p, sizeof w);
+        code_words(w, p, 5);
         int rt = (op >> 16) & 31;
         match = w[1] == 0 &&
                 (w[2] >> 26) == 0x0c && ((w[2] >> 21) & 31) == rt && ((w[2] >> 16) & 31) == rt &&
@@ -296,6 +303,10 @@ static void cover_note_smc(uint32_t pa)
 // (issue #11).
 #define ROM_WAIT_CYCLES 128
 
+// RAM and ROM hold the machine's little-endian bytes: a value of `size` bytes
+// read from them with memcpy, as a number (and back)
+#define LE_N(v, size) ((size) == 1 ? (v) : (size) == 2 ? LE16(v) : (size) == 4 ? LE32(v) : LE64(v))
+
 #define DEF_LOAD(name, type, size)                                          \
     static inline type name(uint32_t va)                                    \
     {                                                                       \
@@ -305,7 +316,7 @@ static void cover_note_smc(uint32_t pa)
         uint8_t *p = mem_ptr(pa);                                           \
         if (p) {                                                            \
             if (pa >= 0x1fc00000u) cpu.cycles += ROM_WAIT_CYCLES;           \
-            type v; memcpy(&v, p, size); return v;                          \
+            type v; memcpy(&v, p, size); return (type)LE_N(v, size);        \
         }                                                                   \
         if (size == 8) {                                                    \
             uint64_t lo = io_read(pa, 4), hi = io_read(pa + 4, 4);          \
@@ -325,7 +336,7 @@ static void cover_note_smc(uint32_t pa)
             if (pa >= 0x1fc00000u) return; /* ROM */                        \
             if (cover && cover_hit(pa)) cover_note_smc(pa);                 \
             if (pa - rec_code_lo < rec_code_size) rec_code_gen++;           \
-            memcpy(p, &v, size); ram_touch(p); return;                      \
+            v = (type)LE_N(v, size); memcpy(p, &v, size); ram_touch(p); return; \
         }                                                                   \
         if (size == 8) {                                                    \
             io_write(pa, (uint32_t)v, 4); io_write(pa + 4, (uint32_t)((uint64_t)v >> 32), 4); \
@@ -357,7 +368,7 @@ static inline uint32_t fetch(uint32_t va)
         cpu_exception(EXC_IBE, va, false);
         return 0;
     }
-    uint32_t v; memcpy(&v, p, 4); return v;
+    uint32_t v; memcpy(&v, p, 4); return LE32(v);
 }
 
 /* ---------------------------------------------------------------- */
@@ -697,10 +708,22 @@ static void exec_special(uint32_t op)
         if (b == 0) { cpu.lo = SX32(0xffffffffu); cpu.hi = SX32(a); }
         else { cpu.lo = SX32(a / b); cpu.hi = SX32(a % b); }
         break; }
+#ifdef __SIZEOF_INT128__
     case 0x1c: { __int128 p = (__int128)(int64_t)rs * (int64_t)rt;             // DMULT
         cpu.lo = (uint64_t)p; cpu.hi = (uint64_t)(p >> 64); break; }
     case 0x1d: { unsigned __int128 p = (unsigned __int128)rs * rt;             // DMULTU
         cpu.lo = (uint64_t)p; cpu.hi = (uint64_t)(p >> 64); break; }
+#else
+    // 32-bit hosts (AmigaOS 4) have no 128-bit integers
+    case 0x1c: case 0x1d: {                                                    // DMULT, DMULTU
+        uint64_t al = (uint32_t)rs, ah = rs >> 32, bl = (uint32_t)rt, bh = rt >> 32;
+        uint64_t ll = al * bl, lh = al * bh, hl = ah * bl, hh = ah * bh;
+        uint64_t mid = (ll >> 32) + (uint32_t)lh + (uint32_t)hl;
+        cpu.lo = (mid << 32) | (uint32_t)ll;
+        cpu.hi = hh + (lh >> 32) + (hl >> 32) + (mid >> 32);
+        if ((op & 63) == 0x1c) { if ((int64_t)rs < 0) cpu.hi -= rt; if ((int64_t)rt < 0) cpu.hi -= rs; }
+        break; }
+#endif
     case 0x1e: { int64_t a = (int64_t)rs, b = (int64_t)rt;                     // DDIV
         if (b == 0) { cpu.lo = a < 0 ? 1 : ~0ull; cpu.hi = a; }
         else if (a == INT64_MIN && b == -1) { cpu.lo = a; cpu.hi = 0; }

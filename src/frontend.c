@@ -24,6 +24,7 @@
 #include "video.h"
 #include "shaders.h"
 #include "version.h"
+#include "amiga_os4.h"
 #include <SDL2/SDL.h>
 #include <stdio.h>
 #include <string.h>
@@ -464,6 +465,7 @@ static int credits(void)
     if (!game.credits) return -1;      // not known for this game
     uint32_t v;
     memcpy(&v, &ram2[game.credits], 4);
+    v = LE32(v);                    // RAM holds the board's bytes
     return v < 100 ? (int)v : -1;   // garbage: different code version
 }
 
@@ -1354,9 +1356,62 @@ static void check_quit_hold(void)
     else if (held >= 600) osd_message("Keep holding to quit... %u", (QUIT_HOLD_MS - held + 999) / 1000);
 }
 
+#ifdef __amigaos4__
+// ARexx commands (AmigaOS: amiga_os4.c); the result is for OPTIONS RESULTS
+static const char *rexx_command(const char *cmd, const char *arg, int *rc)
+{
+    static char res[160];
+    bool on = !SDL_strcasecmp(arg, "on"), off = !SDL_strcasecmp(arg, "off");
+    if (!strcmp(cmd, "QUIT")) quit_requested = true;
+    else if (!strcmp(cmd, "CLOSE")) {       // as the window's close gadget does
+        SDL_Event e;
+        SDL_zero(e);
+        e.type = SDL_QUIT;
+        SDL_PushEvent(&e);
+    }
+    else if (!strcmp(cmd, "PAUSE")) { if (!in_netplay()) { paused = true; stop_audio(); } else *rc = 5; }
+    else if (!strcmp(cmd, "RESUME")) paused = false;
+    else if (!strcmp(cmd, "RESET")) { if (!in_netplay()) hard_reset(); else *rc = 5; }
+    else if (!strcmp(cmd, "SLOT") || !strcmp(cmd, "SAVESTATE") || !strcmp(cmd, "LOADSTATE")) {
+        int n = *arg ? atoi(arg) : slot();
+        if (n < 1 || n > 9) { *rc = 10; return NULL; }
+        cfg.state_slot = n;
+        if (!strcmp(cmd, "SAVESTATE")) save_state();
+        else if (!strcmp(cmd, "LOADSTATE")) { if (!in_netplay()) load_state(); else *rc = 5; }
+        snprintf(res, sizeof res, "%d", n);
+        return res;
+    }
+    else if (!strcmp(cmd, "SCREENSHOT")) screenshot();
+    else if (!strcmp(cmd, "FULLSCREEN")) {
+        bool want = on ? true : off ? false : shown_display() == 0;
+        if (want != (shown_display() != 0)) { want_display = -1; set_fullscreen(want); menu_changed = true; }
+    }
+    else if (!strcmp(cmd, "MUTE")) { muted = on ? true : off ? false : !muted; osd_message(muted ? "Muted" : "Volume %d%%", volume); }
+    else if (!strcmp(cmd, "VOLUME")) {
+        if (*arg) set_volume(atoi(arg));
+        snprintf(res, sizeof res, "%d", volume);
+        return res;
+    }
+    else if (!strcmp(cmd, "MENU")) menu_toggle();
+    else if (!strcmp(cmd, "SHOW")) SDL_RaiseWindow(win);
+    else if (!strcmp(cmd, "GAME")) return game.id;
+    else if (!strcmp(cmd, "STATUS")) return paused ? "paused" : "running";
+    else if (!strcmp(cmd, "FRAME")) { snprintf(res, sizeof res, "%llu", (unsigned long long)frame_count); return res; }
+    else if (!strcmp(cmd, "VERSION")) { snprintf(res, sizeof res, "%s %s", game.product, uc_version); return res; }
+    else if (!strcmp(cmd, "HELP"))
+        return "QUIT CLOSE PAUSE RESUME RESET SAVESTATE [n] LOADSTATE [n] SLOT [n] SCREENSHOT FULLSCREEN [ON|OFF] "
+               "MUTE [ON|OFF] VOLUME [n] MENU SHOW GAME STATUS FRAME VERSION HELP";
+    else *rc = 10;
+    return NULL;
+}
+#endif
+
 /* returns false to quit */
 static bool handle_events(void)
 {
+#ifdef __amigaos4__
+    if (!amiga_poll(rexx_command)) quit_requested = true;     // Ctrl-C from a Shell
+#endif
     settle_display(false);
     SDL_Event ev;
     while (SDL_PollEvent(&ev)) {
@@ -1579,12 +1634,23 @@ static void prepare_progress(const char *stage, double fraction)
     memset(px, 0, sizeof px);
     osd_clear(ov);
     osd_box(ov, 30, 70, 260, 100, 0xf0101018u);
-    osd_text(ov, 160 - 21 * 3, 80, "PREPARING THE GAME", 0xffc040);
-    osd_text(ov, 160 - 25 * 3, 96, "FOR THIS PC (FIRST RUN)", 0xb0b0b0);
-    osd_text(ov, 160 - (int)strlen(stage) * 3, 118, stage, 0xffffff);
+    // each line centred on its own length (the font is 6 pixels wide)
+#define CENTRED(y, text, colour) osd_text(ov, 160 - (int)strlen(text) * 3, y, text, colour)
+    CENTRED(80, "PREPARING THE GAME", 0xffc040);
+#ifdef __amigaos4__
+    CENTRED(96, "FOR THIS AMIGA (FIRST RUN)", 0xb0b0b0);
+#else
+    CENTRED(96, "FOR THIS PC (FIRST RUN)", 0xb0b0b0);
+#endif
+    CENTRED(118, stage, 0xffffff);
     osd_box(ov, 50, 136, 220, 10, 0xff303040u);
     osd_box(ov, 51, 137, (int)(218 * (fraction < 0 ? 0 : fraction > 1 ? 1 : fraction)), 8, 0xffc08020u);
-    osd_text(ov, 160 - 24 * 3, 154, "THIS TAKES ABOUT A MINUTE", 0x808080);
+#ifdef __amigaos4__
+    CENTRED(154, "THIS CAN TAKE 15 MINUTES OR MORE", 0x808080);
+#else
+    CENTRED(154, "THIS TAKES ABOUT A MINUTE", 0x808080);
+#endif
+#undef CENTRED
     video_present(px, ov, FILTER_SHARP, cfg.scale_mode);
 }
 
@@ -1600,7 +1666,13 @@ static void prepare_game_code(void)
     fprintf(stderr, "rec: %s (%.0f s)\n", msg, (SDL_GetTicks64() - t0) / 1000.0);
     osd_message("%s", ok ? "Ready" : "Running without translated code (slower)");
     if (!ok) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, game.product,
-        "The game code could not be prepared for full speed on this PC, so the game runs on the "
+        "The game code could not be prepared for full speed on this "
+#ifdef __amigaos4__
+        "Amiga"
+#else
+        "PC"
+#endif
+        ", so the game runs on the "
         "slower interpreter. The .log file and cache/*/build.log in the game folder say why.", win);
 }
 
@@ -1670,6 +1742,7 @@ int frontend_main(void)
 
     uint64_t freq = SDL_GetPerformanceFrequency();
     uint64_t next = SDL_GetPerformanceCounter();
+    amiga_port_open(game.product);
     while (handle_events()) {
         const char *nerr = netplay_take_error();
         if (nerr) osd_message("%s", nerr);
@@ -1794,6 +1867,7 @@ int frontend_main(void)
     cfg.fullscreen = fullscreen;
     cfg.volume = volume;
     config_save();
+    amiga_port_close();
     video_close();
     SDL_Quit();
     return 0;

@@ -8,6 +8,7 @@
 // ones check whether to return to the dispatcher), everything else exits.
 #include "recomp.h"
 #include "game.h"
+#include "rec_abi.h"     // LE32
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,8 +31,8 @@ static const uint8_t *r0, *r2;
 static bool word_at(uint32_t va, uint32_t *w)
 {
     uint32_t pa = va & 0x1fffffffu;
-    if (pa < RAM0_BYTES) { memcpy(w, r0 + pa, 4); return true; }
-    if (pa - 0x08000000u < RAM2_BYTES) { memcpy(w, r2 + pa - 0x08000000u, 4); return true; }
+    if (pa < RAM0_BYTES) { memcpy(w, r0 + pa, 4); *w = LE32(*w); return true; }
+    if (pa - 0x08000000u < RAM2_BYTES) { memcpy(w, r2 + pa - 0x08000000u, 4); *w = LE32(*w); return true; }
     return false;
 }
 
@@ -468,6 +469,7 @@ bool recomp_generate(const uint8_t *snap0, const uint8_t *snap2, const char *out
         for (size_t i = 0; i < len; i += 4) {
             uint32_t w;
             memcpy(&w, m + i, 4);
+            w = LE32(w);
             if (w >= BASE && w < end && !(w & 3)) { mark(leader, w); push(&work, w); }
         }
     }
