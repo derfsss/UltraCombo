@@ -464,6 +464,7 @@ static int credits(void)
     if (!game.credits) return -1;      // not known for this game
     uint32_t v;
     memcpy(&v, &ram2[game.credits], 4);
+    v = LE32(v);                    // RAM holds the board's bytes
     return v < 100 ? (int)v : -1;   // garbage: different code version
 }
 

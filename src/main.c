@@ -22,6 +22,12 @@
 #else
 #include <unistd.h>
 #endif
+#ifdef __amigaos4__
+#include <proto/dos.h>
+// The shell starts a program with its own stack size, often small: ask for
+// enough for the first-run build and the translated code
+static const char __attribute__((used)) amiga_stack_cookie[] = "$STACK:4194304";
+#endif
 #ifdef _WIN32
 #include <direct.h>
 #define make_dir(p) _mkdir(p)
@@ -72,6 +78,16 @@ static bool readable(const char *path)
 const char *base_dir(void)
 {
     static char *dir;
+#ifdef __amigaos4__
+    // SDL gives "PROGDIR:", which means another folder in the compilers the
+    // program starts: use the folder's real name
+    static char name[1024];
+    if (!dir && IDOS->NameFromLock(IDOS->GetProgramDir(), name, sizeof name - 1)) {
+        size_t len = strlen(name);
+        if (len && name[len - 1] != ':' && name[len - 1] != '/') strcat(name, "/");
+        dir = name;
+    }
+#endif
     if (!dir) dir = SDL_GetBasePath();
     if (!dir) dir = SDL_strdup("./");
     return dir;
@@ -338,7 +354,7 @@ void to_rgb(uint32_t *dst)
     const uint16_t *src = video_base();
     for (int y = 0; y < 240; y++)
         for (int x = 0; x < 320; x++) {
-            uint16_t p = src[y * 320 + x];
+            uint16_t p = LE16(src[y * 320 + x]);        // RAM holds the board's bytes
             uint32_t r = (p & 31), g = (p >> 5) & 31, b = (p >> 10) & 31;
             dst[y * 320 + x] = (r << 19 | (r >> 2) << 16) | (g << 11 | (g >> 2) << 8) | (b << 3 | b >> 2);
         }
@@ -652,6 +668,8 @@ void machine_restart_to_picker(void)
     static char exe[4096];
     GetModuleFileNameA(NULL, exe, sizeof exe);
     _execv(exe, (const char *const *)args);
+#elif defined(__amigaos4__)
+    (void)args;                             // no exec(): the player starts it again
 #else
     static char exe[4096];                  // the real path, so the process keeps its name
     ssize_t len = readlink("/proc/self/exe", exe, sizeof exe - 1);
@@ -836,6 +854,7 @@ int main(int argc, char **argv)
                 f = fopen("ram2.bin", "rb"); if (f) { fread(ram2, 1, RAM2_SIZE, f); fclose(f); } } }
             if (!p) break;
             memcpy(&op, p, 4);
+            op = LE32(op);
             char buf[96];
             printf("%08x: %08x  %s\n", a, op, cpu_disasm(a, op, buf));
         }
@@ -969,7 +988,10 @@ int main(int argc, char **argv)
             }
             if (wav) {
                 int16_t buf[4096]; int n;
-                while ((n = sound_fetch(buf, 4096)) > 0) { fwrite(buf, 2, (size_t)n, wav); wav_samples += (uint32_t)n; }
+                while ((n = sound_fetch(buf, 4096)) > 0) {
+                    for (int i = 0; i < n; i++) buf[i] = (int16_t)LE16((uint16_t)buf[i]);   // WAV is little-endian
+                    fwrite(buf, 2, (size_t)n, wav); wav_samples += (uint32_t)n;
+                }
             }
             if (shot_every && f % shot_every == 0) {
                 char name[64];
@@ -990,12 +1012,12 @@ int main(int argc, char **argv)
             uint32_t rate = (uint32_t)sound_rate(), bytes = wav_samples * 2;
             uint8_t h[44] = "RIFF____WAVEfmt ";
             uint32_t v;
-            v = 36 + bytes; memcpy(h + 4, &v, 4);
-            v = 16; memcpy(h + 16, &v, 4);
-            uint16_t w = 1; memcpy(h + 20, &w, 2); memcpy(h + 22, &w, 2);
-            memcpy(h + 24, &rate, 4); v = rate * 2; memcpy(h + 28, &v, 4);
-            w = 2; memcpy(h + 32, &w, 2); w = 16; memcpy(h + 34, &w, 2);
-            memcpy(h + 36, "data", 4); memcpy(h + 40, &bytes, 4);
+            v = LE32(36 + bytes); memcpy(h + 4, &v, 4);
+            v = LE32(16); memcpy(h + 16, &v, 4);
+            uint16_t w = LE16(1); memcpy(h + 20, &w, 2); memcpy(h + 22, &w, 2);
+            v = LE32(rate); memcpy(h + 24, &v, 4); v = LE32(rate * 2); memcpy(h + 28, &v, 4);
+            w = LE16(2); memcpy(h + 32, &w, 2); w = LE16(16); memcpy(h + 34, &w, 2);
+            memcpy(h + 36, "data", 4); v = LE32(bytes); memcpy(h + 40, &v, 4);
             fseek(wav, 0, SEEK_SET); fwrite(h, 1, 44, wav); fclose(wav);
             fprintf(stderr, "wrote %u samples at %u Hz\n", wav_samples, rate);
         }

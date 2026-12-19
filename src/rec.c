@@ -67,7 +67,15 @@ static bool func_matches(uint32_t f)
     if (func_bad_gen[f] == rec_code_gen) return false;
     const rec_func_t *fn = &rec_mod->funcs[f];
     uint32_t off = fn->lo - rec_image_base, len = fn->hi - fn->lo;
+#if HOST_BIG_ENDIAN
+    // the image holds the words as numbers, RAM their little-endian bytes
+    const uint8_t *p = &ram2[rec_code_lo - 0x08000000u + off];
+    const uint32_t *img = rec_mod->image + off / 4;
+    bool ok = true;
+    for (uint32_t i = 0; i < len / 4 && ok; i++) { uint32_t w; memcpy(&w, p + 4 * i, 4); ok = LE32(w) == img[i]; }
+#else
     bool ok = memcmp(&ram2[rec_code_lo - 0x08000000u + off], (const uint8_t *)rec_mod->image + off, len) == 0;
+#endif
     (ok ? func_ok_gen : func_bad_gen)[f] = rec_code_gen;
     return ok;
 }

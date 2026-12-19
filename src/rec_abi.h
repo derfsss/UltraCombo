@@ -30,6 +30,22 @@ typedef __SIZE_TYPE__ size_t;
 #include <stdint.h>
 #endif
 
+// The machine is little-endian, and RAM, ROM and disk hold its bytes as they
+// are on the board. A value read from them with memcpy goes through LE16/32/64
+// (and back the same way) to become a number on a big-endian host (AmigaOS 4);
+// on a little-endian one they do nothing.
+#if defined(__BYTE_ORDER__) && defined(__ORDER_BIG_ENDIAN__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+#define HOST_BIG_ENDIAN 1
+#define LE16(x) __builtin_bswap16(x)
+#define LE32(x) __builtin_bswap32(x)
+#define LE64(x) __builtin_bswap64(x)
+#else
+#define HOST_BIG_ENDIAN 0
+#define LE16(x) (x)
+#define LE32(x) (x)
+#define LE64(x) (x)
+#endif
+
 // Bumped whenever anything below (or what modules expect of the program) changes.
 #define REC_ABI_VERSION 3
 

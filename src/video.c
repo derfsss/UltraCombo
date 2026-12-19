@@ -190,7 +190,7 @@ static GLuint make_texture(void)
     GLuint t;
     p_glGenTextures(1, &t);
     p_glBindTexture(GL_TEXTURE_2D, t);
-    p_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 320, 240, 0, GL_BGRA, GL_UNSIGNED_BYTE, NULL);
+    p_glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, 320, 240, 0, GL_BGRA, GL_PIXEL_U32, NULL);
     p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
@@ -263,7 +263,7 @@ static void gl_present(const uint32_t *game, const uint32_t *overlay, int filter
         p_glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         last_filter = filter;
     }
-    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 320, 240, GL_BGRA, GL_UNSIGNED_BYTE, game);
+    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 320, 240, GL_BGRA, GL_PIXEL_U32, game);
     p_glUseProgram(prog[filter]);
     p_glUniform2f(p_glGetUniformLocation(prog[filter], "src"), 320, 240);
     p_glUniform2f(p_glGetUniformLocation(prog[filter], "dst"), (GLfloat)v.w, (GLfloat)v.h);
@@ -274,7 +274,7 @@ overlay:
     // overlay: on top, unfiltered, alpha-blended
     p_glActiveTexture(GL_TEXTURE0);
     p_glBindTexture(GL_TEXTURE_2D, tex_over);
-    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 320, 240, GL_BGRA, GL_UNSIGNED_BYTE, overlay);
+    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 320, 240, GL_BGRA, GL_PIXEL_U32, overlay);
     p_glUseProgram(prog_over);
     p_glEnable(GL_BLEND);
     p_glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);

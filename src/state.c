@@ -264,6 +264,11 @@ uint64_t state_compat_id(void)
         h = fnv(h, rec_mod->image, rec_mod->image_words * 4);
     }
     h = fnv(h, &rec_enabled, sizeof rec_enabled);
+#if HOST_BIG_ENDIAN
+    // the CPU, DSP and board state is kept as the host's numbers: such a host
+    // only shares states and netplay with another of the same byte order
+    h = fnv(h, "big-endian", 10);
+#endif
     return h;
 }
 

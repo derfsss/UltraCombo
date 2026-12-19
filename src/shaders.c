@@ -533,7 +533,7 @@ bool shader_load(const char *path, char *err, size_t errlen)
     if (!hist[0]) for (int i = 0; i < HISTORY; i++) {
         hist[i] = new_texture(SRC_W, SRC_H, GL_RGBA8, GL_UNSIGNED_BYTE);
         static uint32_t black[SRC_W * SRC_H];
-        p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SRC_W, SRC_H, GL_BGRA, GL_UNSIGNED_BYTE, black);
+        p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SRC_W, SRC_H, GL_BGRA, GL_PIXEL_U32, black);
     }
     if (!stock_prog) stock_prog = build_program(stock_src, "stock", err, errlen);
     snprintf(current, sizeof current, "%s", path);
@@ -587,7 +587,7 @@ void shader_render(const uint32_t *px, SDL_Rect vp, int drawable_h)
     hist_pos = (hist_pos + 1) % HISTORY;
     p_glActiveTexture(GL_TEXTURE0);
     p_glBindTexture(GL_TEXTURE_2D, hist[hist_pos]);
-    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SRC_W, SRC_H, GL_BGRA, GL_UNSIGNED_BYTE, px);
+    p_glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, SRC_W, SRC_H, GL_BGRA, GL_PIXEL_U32, px);
     frame_count++;
     p_glDisable(GL_BLEND);
 
