@@ -244,8 +244,9 @@ SDK's `local` folder:
     make amigaos4                 # -> dist/amigaos4/UltraCombo-bin
     make amigaos4 OS4_LOCAL=/path/to/SDK/local
 
-Upstream's tags give the version (`1.2.8` in `$VER`); without them it is the
-commit's ID. The program contains no game code: it builds that at first
+Upstream's tags give UltraCombo's version (`1.2.8`), which the program prints at
+the start; without them it is the commit's ID. `$VER`, for AmigaOS's `Version`
+command, is `1.` and the number of commits. The program contains no game code: it builds that at first
 launch with a native gcc, shipped in the archive as `tools/gcc` (`bin/gcc`,
 `libexec/gcc/ppc-amigaos/15.3.0/cc1`, `ppc-amigaos/bin/as` and `ld`,
 `lib/gcc/ppc-amigaos/15.3.0/libgcc.a`). That gcc is built from AmigaLabs
