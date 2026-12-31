@@ -13,9 +13,9 @@ OBJ = $(SRC:src/%.c=build/%.o) build/rec_headers.o build/libchdr.o build/version
 # rewritten when it changes, so it rebuilds what it must and nothing more.
 UC_VERSION ?= $(patsubst v%,%,$(or $(filter v%,$(GITHUB_REF_NAME)),$(shell git describe --tags --always --dirty 2>/dev/null),dev))
 UC_VER_NONE := 0,0,0,0
-# AmigaOS's Version command: major.minor, the minor is the number of commits.
-# UltraCombo's own version is in the line that the program prints at the start.
-UC_AMIGA_VER ?= 1.$(or $(shell git rev-list --count HEAD 2>/dev/null),0)
+# AmigaOS's Version command: major.minor of the same version. The whole one is in
+# the line that the program prints at the start.
+UC_AMIGA_VER ?= $(or $(shell echo '$(UC_VERSION)' | sed -n 's/^\([0-9]*\.[0-9]*\).*/\1/p'),0.0)
 # the same as numbers for the Windows version resource: 1.2.6-3-g... -> 1,2,6,0
 UC_VER_RC  := $(or $(shell echo '$(UC_VERSION)' | sed -n 's/^\([0-9]*\)\.\([0-9]*\)\.\([0-9]*\).*/\1,\2,\3,0/p'),$(UC_VER_NONE))
 
