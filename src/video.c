@@ -23,7 +23,7 @@ static bool sdl_init(void)
     ren = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED);
     if (!ren) ren = SDL_CreateRenderer(win, -1, 0);
     if (!ren) return false;
-    ren_game = SDL_CreateTexture(ren, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, 320, 240);
+    ren_game = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 320, 240);
     ren_over = SDL_CreateTexture(ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, 320, 240);
     SDL_SetTextureBlendMode(ren_over, SDL_BLENDMODE_BLEND);
     return ren_game && ren_over;
@@ -35,7 +35,9 @@ static void sdl_present(const uint32_t *game, const uint32_t *overlay, int filte
     else SDL_RenderSetLogicalSize(ren, 320, 240);
     SDL_RenderSetIntegerScale(ren, scale_mode == SCALE_INTEGER);
     SDL_SetTextureScaleMode(ren_game, filter == FILTER_SMOOTH ? SDL_ScaleModeLinear : SDL_ScaleModeNearest);
-    SDL_UpdateTexture(ren_game, NULL, game, 320 * 4);
+    static uint32_t solid[320 * 240];                    // with alpha: ARGB8888 needs it (picker.c)
+    for (int i = 0; i < 320 * 240; i++) solid[i] = game[i] | 0xff000000u;
+    SDL_UpdateTexture(ren_game, NULL, solid, 320 * 4);
     SDL_UpdateTexture(ren_over, NULL, overlay, 320 * 4);
     SDL_SetRenderDrawColor(ren, 0, 0, 0, 255);
     SDL_RenderClear(ren);

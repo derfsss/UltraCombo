@@ -3,7 +3,9 @@
 
 #ifdef __amigaos4__
 #include <proto/exec.h>
+#include <proto/dos.h>
 #include <proto/rexxsyslib.h>
+#include <proto/wb.h>
 #include <rexx/storage.h>
 #include <dos/dos.h>
 #include <ctype.h>
@@ -82,6 +84,33 @@ bool amiga_poll(amiga_command_fn fn)
         IExec->ReplyMsg((struct Message *)m);
     }
     return true;
+}
+
+bool amiga_break(void) { return (IExec->SetSignal(0, SIGBREAKF_CTRL_C) & SIGBREAKF_CTRL_C) != 0; }
+
+void amiga_delay(int ms) { IDOS->Delay((uint32)(ms + 19) / 20); }
+
+const char *amiga_full_path(const char *path, char *buf, size_t n)
+{
+    char dir[1024];
+    const char *name = "";
+    BPTR lock = IDOS->Lock(path, SHARED_LOCK);
+    if (!lock) {                            // not there yet: its drawer's path, and the name
+        name = IDOS->FilePart(path);
+        size_t len = (size_t)(name - path);
+        if (len >= sizeof dir) return path;
+        memcpy(dir, path, len);
+        dir[len] = 0;
+        if (!(lock = IDOS->Lock(dir, SHARED_LOCK))) return path;
+    }
+    bool ok = IDOS->NameFromLock(lock, buf, (int32)n) && (!*name || IDOS->AddPart(buf, name, (uint32)n));
+    IDOS->UnLock(lock);
+    return ok ? buf : path;
+}
+
+bool amiga_open_drawer(const char *path)
+{
+    return IWorkbench->OpenWorkbenchObject(path, TAG_DONE) != FALSE;
 }
 #else
 typedef int amiga_os4_unused;           // ISO C wants something in every file

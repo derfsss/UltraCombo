@@ -4,6 +4,7 @@
 #include "controller_labels.h"
 #include "icon.h"
 #include "osd.h"
+#include "amiga_os4.h"
 #include <SDL2/SDL.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,6 +15,22 @@
 #else
 #define make_dir(p) mkdir(p, 0755)
 #endif
+
+// The textures are ARGB8888, so the pixels need their alpha. (Not XRGB8888: SDL has to convert that for
+// most renderers, and the AmigaOS one of SDL 2.32 can't fill such a streaming texture: a black window.)
+static void opaque(uint32_t *px, int n)
+{
+    while (n--) *px++ |= 0xff000000u;
+}
+
+static void pause_ms(int ms)
+{
+#ifdef __amigaos4__
+    amiga_delay(ms);                    // SDL_Delay swallows a Ctrl-C
+#else
+    SDL_Delay((uint32_t)ms);
+#endif
+}
 
 #define W 640
 #define H 480
@@ -90,6 +107,7 @@ static void draw(const game_t *const *games, const bool *installed, int sel, con
     text(320, 452, ver, 0x505050);
     for (int y = 0; y < H; y++)                          // the text, doubled
         for (int x = 0; x < W; x++) blend(&canvas[y * W + x], ov[(y / 2) * 320 + x / 2]);
+    opaque(canvas, W * H);
 }
 
 const game_t *picker_choose(const game_t *const *games, const bool *installed, int initial)
@@ -99,7 +117,7 @@ const game_t *picker_choose(const game_t *const *games, const bool *installed, i
     SDL_Window *win = SDL_CreateWindow(PRODUCT, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, W, H, SDL_WINDOW_RESIZABLE);
     SDL_Renderer *r = win ? SDL_CreateRenderer(win, -1, SDL_RENDERER_PRESENTVSYNC) : NULL;
     if (!r && win) r = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
-    SDL_Texture *tex = r ? SDL_CreateTexture(r, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, W, H) : NULL;
+    SDL_Texture *tex = r ? SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, W, H) : NULL;
     if (!tex) {
         fprintf(stderr, "picker: %s\n", SDL_GetError());
         if (r) SDL_DestroyRenderer(r);
@@ -125,6 +143,7 @@ const game_t *picker_choose(const game_t *const *games, const bool *installed, i
     bool done = false, axis_held = false;
     while (!done) {
         SDL_Event ev;
+        if (amiga_break()) break;
         int move = 0;
         bool go = false;
         while (SDL_PollEvent(&ev)) {
@@ -182,7 +201,7 @@ const game_t *picker_choose(const game_t *const *games, const bool *installed, i
         SDL_RenderClear(r);
         SDL_RenderCopy(r, tex, NULL, NULL);
         SDL_RenderPresent(r);
-        SDL_Delay(10);
+        pause_ms(10);
     }
     for (int i = 0; i < npads; i++) SDL_GameControllerClose(pads[i]);   // the game opens its own
     SDL_DestroyTexture(tex);
@@ -244,6 +263,7 @@ bool picker_message(const char *title, const char *text)
         s += n + (s[n] == '\n');
     }
     glyphs(px, pw, ph, (pw - (int)strlen(footer) * 6) / 2, ph - 18, footer, strlen(footer), 0x808080, 1);
+    opaque(px, pw * ph);
 
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER) != 0) return false;
     int scale = pw * 2 <= 1600 ? 2 : 1;                  // doubled when it fits a laptop screen
@@ -251,7 +271,7 @@ bool picker_message(const char *title, const char *text)
     SDL_Window *win = SDL_CreateWindow(title, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, pw * scale, ph * scale, SDL_WINDOW_RESIZABLE);
     SDL_Renderer *r = win ? SDL_CreateRenderer(win, -1, 0) : NULL;
     if (!r && win) r = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
-    SDL_Texture *tex = r ? SDL_CreateTexture(r, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STATIC, pw, ph) : NULL;
+    SDL_Texture *tex = r ? SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STATIC, pw, ph) : NULL;
     if (!tex) {
         if (r) SDL_DestroyRenderer(r);
         if (win) SDL_DestroyWindow(win);
@@ -261,6 +281,7 @@ bool picker_message(const char *title, const char *text)
     SDL_UpdateTexture(tex, NULL, px, pw * 4);
     for (bool done = false; !done;) {
         SDL_Event ev;
+        if (amiga_break()) break;
         while (SDL_PollEvent(&ev)) {
             if (ev.type == SDL_QUIT) done = true;
             if (ev.type == SDL_KEYDOWN && (ev.key.keysym.sym == SDLK_ESCAPE || ev.key.keysym.sym == SDLK_RETURN ||
@@ -271,7 +292,7 @@ bool picker_message(const char *title, const char *text)
         SDL_RenderClear(r);
         SDL_RenderCopy(r, tex, NULL, NULL);
         SDL_RenderPresent(r);
-        SDL_Delay(30);
+        pause_ms(30);
     }
     SDL_DestroyTexture(tex);
     SDL_DestroyRenderer(r);
@@ -340,12 +361,13 @@ static void welcome_draw(const game_t *const *games, const char *folder, const c
 #ifdef __amigaos4__
     // one more line for the port's own page: everything moves up to fit
     centred(WH - 70, "O  open the folder     Enter  check again     Esc  quit", 0x909090, 2);
-    centred(WH - 48, "File names: README.md, or github.com/thefixinhixon/UltraCombo", 0x606060, 2);
-    centred(WH - 26, "AmigaOS 4 port: github.com/derfsss/UltraCombo", 0x606060, 2);
+    centred(WH - 48, "File names: README.txt there, or this port's page:", 0x606060, 2);
+    centred(WH - 26, "github.com/derfsss/UltraCombo", 0x606060, 2);
 #else
     centred(WH - 60, "O  open the folder     Enter  check again     Esc  quit", 0x909090, 2);
     centred(WH - 34, "File names: README.md, or github.com/thefixinhixon/UltraCombo", 0x606060, 2);
 #endif
+    opaque(wpx, WW * WH);
 }
 
 // Make the folder (dir has no trailing slash) and show it in the file manager.
@@ -354,9 +376,13 @@ static bool open_folder(const char *dir)
     make_dir(dir);
     struct stat st;
     if (stat(dir, &st) || !S_ISDIR(st.st_mode)) return false;
+#ifdef __amigaos4__
+    return amiga_open_drawer(dir);
+#else
     char url[4200];
     snprintf(url, sizeof url, "file://%s%s", dir[0] == '/' ? "" : "/", dir);
     return SDL_OpenURL(url) == 0;
+#endif
 }
 
 int picker_welcome(const game_t *const *games, const char *folder, const char *alt, bool (*found)(void))
@@ -366,7 +392,7 @@ int picker_welcome(const game_t *const *games, const char *folder, const char *a
     SDL_Window *win = SDL_CreateWindow(PRODUCT, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, WW, WH, SDL_WINDOW_RESIZABLE);
     SDL_Renderer *r = win ? SDL_CreateRenderer(win, -1, 0) : NULL;
     if (!r && win) r = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
-    SDL_Texture *tex = r ? SDL_CreateTexture(r, SDL_PIXELFORMAT_XRGB8888, SDL_TEXTUREACCESS_STREAMING, WW, WH) : NULL;
+    SDL_Texture *tex = r ? SDL_CreateTexture(r, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, WW, WH) : NULL;
     if (!tex) {
         fprintf(stderr, "welcome: %s\n", SDL_GetError());
         if (r) SDL_DestroyRenderer(r);
@@ -387,6 +413,7 @@ int picker_welcome(const game_t *const *games, const char *folder, const char *a
     bool done = false, ok = false;
     while (!done) {
         SDL_Event ev;
+        if (amiga_break()) break;
         bool check = false;
         while (SDL_PollEvent(&ev)) {
             switch (ev.type) {
@@ -417,7 +444,7 @@ int picker_welcome(const game_t *const *games, const char *folder, const char *a
         SDL_RenderClear(r);
         SDL_RenderCopy(r, tex, NULL, NULL);
         SDL_RenderPresent(r);
-        SDL_Delay(30);
+        pause_ms(30);
     }
     SDL_DestroyTexture(tex);
     SDL_DestroyRenderer(r);

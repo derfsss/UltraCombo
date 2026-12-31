@@ -1,4 +1,5 @@
 // UltraCombo: native frontend for the Killer Instinct arcade games (game.h).
+#include "amiga_os4.h"
 #include "config.h"
 #include "cpu.h"
 #include "ide.h"
@@ -311,7 +312,12 @@ static void check_files(const char *rom_path, const char *sound_dir)
     }
     if (*msg)
         report(false, "These files don't match the known good dumps of %s:\n%s\n"
-               "The game may not work correctly. README.md (\"Checking your files\") lists the right ones.",
+               "The game may not work correctly. "
+#ifdef __amigaos4__
+               "README.md at github.com/derfsss/UltraCombo (\"Checking your files\") lists the right ones.",
+#else
+               "README.md (\"Checking your files\") lists the right ones.",
+#endif
                game.title, msg);
 }
 
@@ -555,7 +561,15 @@ static const char *files_help(void)
     if (appimage_dir() && strcmp(appimage_dir(), data_dir()))
         snprintf(where, sizeof where, "a folder named run beside the AppImage:\n    %srun\nor:\n    %srun", appimage_dir(), data_dir());
     else
+#ifdef __amigaos4__
+    {
+        char run[4200], full[4200];                      // "PROGDIR:" means nothing to the player
+        snprintf(run, sizeof run, "%srun", data_dir());
+        snprintf(where, sizeof where, "\n    %s", amiga_full_path(run, full, sizeof full));
+    }
+#else
         snprintf(where, sizeof where, "\n    %srun", data_dir());
+#endif
     snprintf(buf, sizeof buf,
              "Put the game files in %s\n(or set their paths in %s.ini).\n\n"
              "Needed (%s):\n"
@@ -674,6 +688,10 @@ static bool choose_game(const char *want, bool headless)
                 snprintf(alt, sizeof alt, "%srun", data_dir());
             } else
                 snprintf(folder, sizeof folder, "%srun", data_dir());
+#ifdef __amigaos4__
+            char full[4200];                             // the drawer's real path, not PROGDIR:
+            if (amiga_full_path(folder, full, sizeof full) == full) snprintf(folder, sizeof folder, "%s", full);
+#endif
             fprintf(stderr, "No game files found. Put them in %s%s%s (see README.md).\n", folder, *alt ? " or " : "", alt);
             int w = picker_welcome(both, folder, alt, any_installed);
             if (w == 0) return false;                    // closed
@@ -784,7 +802,7 @@ int main(int argc, char **argv)
             }
             if (!want) want = g->id;
         }
-        if (!choose_game(want, tool)) return 0;
+        if (!choose_game(want, tool)) { SDL_Quit(); return 0; }
     }
 #ifdef _WIN32
     {   // a GUI program has no console: keep the log beside the executable
